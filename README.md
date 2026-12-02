@@ -1,139 +1,109 @@
-# NVForever
+# New Vitas
 
-An open-source, clean-room reimplementation of the **Fallout: New Vegas** engine, in the
-spirit of OpenMW. It runs on the data files of *your own copy* of the game; it ships no
-Bethesda content and contains no Bethesda or Gamebryo code.
+An open-source, clean-room port of **Fallout: New Vegas** for the **PlayStation Vita**, built on top of [NVForever](https://github.com/LootJunkieAzza/NVForever)'s format and game-simulation crates with a custom Vita engine and renderer written from scratch in Rust (`vitaGL` / GXM).
 
-NVForever is not affiliated with or endorsed by Bethesda Softworks, ZeniMax Media,
-Microsoft or Obsidian Entertainment. See [LEGAL.md](LEGAL.md).
+Like NVForever, it runs on the data files from *your own copy* of the game (Steam or GOG; base game plus optional DLCs). It ships no Bethesda content and contains no Bethesda or Gamebryo code.
+
+New Vitas is not affiliated with or endorsed by Bethesda Softworks, ZeniMax Media, Microsoft, Obsidian Entertainment, or Sony Interactive Entertainment. See [LICENSE](LICENSE) and [nvforever/LEGAL.md](nvforever/LEGAL.md).
+
+## What's in the Vita port
+
+The goal is to get as close to 1:1 *New Vegas* as the handheld allows, while feeling native on the Vita instead of like a cramped PC port:
+
+- **Full game simulation:** quests, scripts, dialogue with voices and lip-sync, S.P.E.C.I.A.L., skills, perks, traits, FaceGen character creation (using the Vita's native on-screen keyboard to type your name), V.A.T.S., ranged and melee combat (iron sights, ammo swapping, weapon mods, condition/repair, DT/DR, frontal melee blocking, crippled limbs, dismemberment and ragdolls), stealth and crime, lockpicking, terminal hacking, crafting, barter, Caravan, casino tables, companions, radio stations, weather, hardcore mode, Vita trophy support, and the story DLCs.
+- **Front touchscreen everywhere:** you can play menus almost entirely by touch — Pip-Boy tabs, sub-pages, items, dropping/hotkeying gear, fast travel on the map, radio stations, dialogue choices, loot and barter lists, category headers, crafting recipes, repair services, level-up points, the sleep/wait slider, pause/settings/saves, terminal entries, hacking dump words, lockpicking, Caravan cards, and radial wheels. Out in the world, holding your finger on loose objects or ragdoll bodies lets you grab, carry, and throw them.
+- **Rear touchpad & gyro aiming:** a quick single-finger tap on the back touchpad opens **V.A.T.S.** (filtered so just resting your fingers on the back of the Vita won't trigger it by accident), and you can use the motion sensor / gyroscope for fine aiming while looking down sights (`L`), adjustable in Settings.
+- **Vita button layout:**
+  - Short press **Circle** opens the Pip-Boy; holding **Circle** toggles the Pip-Boy light.
+  - **D-Pad Up** opens an 8-slot quick-select wheel (bind weapons or aid with **START** in the Pip-Boy, then pick with the stick, D-pad, or touch).
+  - **D-Pad Left** swaps ammo types; **D-Pad Down** toggles sneak.
+  - **L** aims down sights with guns, or raises your guard to block frontal hits with melee weapons and fists.
+  - **Triangle** jumps in the world, or drops the selected item in the Pip-Boy.
+
+## Performance & Vita setup
+
+Fitting *New Vegas* onto a 2011 handheld takes some heavy lifting. On PC, a tool pre-cooks your game's meshes, textures, navmeshes, sounds, and quest state into formats the Vita can stream fast across all 4 CPU cores without blowing through RAM.
+
+- **Target:** **30 FPS** at native `960×544`, streaming a `3×3` grid of exterior cells around the player plus `20×20` cells of distant LOD.
+- **Memory:** uses Vita extra-RAM mode (`DMR.skprx`, up to ~`381 MiB` main RAM) alongside a strict `38 MiB` LRU VRAM texture cache so the Mojave, NPCs, audio, and `game.snap` quest state all fit together without crashing on cell transitions.
+- **Overclocking:** running **PSVshell** at `444` or `500 MHz` CPU / `222 MHz` GPU (plus `CapUnlocker.skprx` to unlock the 4th core for background streaming and audio) is strongly recommended. Dense spots and big fights push the Vita hard; the app never changes clocks behind your back, so overclocking is up to you (keep heat and battery wear in mind).
 
 ## Getting started
 
-1. Own and install *Fallout: New Vegas* (base game; DLC optional).
-2. Download a build from the [releases page](https://github.com/LootJunkieAzza/NVForever/releases)
-   and unpack it **outside** the game folder.
-3. Run `nvforever.exe` (or `./nvforever.sh` on Linux) and point it at your game folder
-   when asked.
+### 1. Prepare your PS Vita
+- HENkaku / Enso with **Enable Unsafe Homebrew** turned on in HENkaku Settings.
+- `ur0:data/libshacccg.suprx` installed (required by `vitaGL` for shader compilation, e.g. via ShaRKBR33D or PIB Configuration).
+- Recommended kernel plugins under `*KERNEL` in `ur0:tai/config.txt`:
+  - `DMR.skprx` (unlocks extra main RAM needed for full world + quest state)
+  - `CapUnlocker.skprx` (lets worker and audio threads use the 4th CPU core)
+  - `PSVshell` (for CPU/GPU overclocking)
 
-NVForever never writes into the game folder. Its settings, saves and logs live in
-`Documents\My Games\NVForever`.
+### 2. Cook your game files on PC
+1. Install your own copy of *Fallout: New Vegas* on Windows (Steam or GOG; DLCs are detected and included automatically if you have them).
+2. Unpack `newvitas-cooker` **outside** the game folder and run `nvv-cooker.exe`. If it doesn't find your install automatically, point it there manually:
+   ```powershell
+   nvv-cooker.exe --game "C:\path\to\Fallout New Vegas"
+   ```
+3. Cooking needs around **14 GB** of free space while working (~**9 GB** final size) and takes a good while. If you close it partway through, running it again resumes from the step where it stopped (`--list`, `--from <step>`, and `--only <step>` are also available). Your PC game folder is only read, never modified.
 
-Optional: NVIDIA DLSS upscaling on an RTX graphics card (Windows), with files downloaded
-from NVIDIA: see [docs/dlss.md](docs/dlss.md).
+### 3. Copy to the Vita & play
+1. Copy the generated `cooked` folder (without `_work`) to your Vita at:
+   ```text
+   ux0:data/newvitas/cooked
+   ```
+2. Install `newvitas.vpk` through VitaShell and launch **New Vitas**.
 
-## Mods
+Settings, saves, and `log.txt` all live under `ux0:data/newvitas/`. Never share cooked folders — they are built from your own copy of the game for personal use.
 
-- **Mod Organizer 2:** add `nvforever.exe` to MO2's executables (the drop-down beside
-  **Run**, then **<Edit…>**) and start it from there. It loads the plugins ticked in MO2,
-  in MO2's order, and the game folder MO2 manages. See
-  [docs/mod-organizer-2.md](docs/mod-organizer-2.md). `--mo2` only reads that instance.
-- **Without a mod manager:** put the mod in the game's `Data` folder, then turn its plugin
-  on in `Documents\My Games\NVForever\plugins.txt` with a `*` in front of its line. The
-  order of the lines is the load order. NVForever keeps its own list, so the original
-  game's mod list is not changed. A plugin, archive, or loose file in `Data` is still read.
+## Mods & importing PC saves
 
-The launcher's Mods page is its own manager. Mod folders live in the launcher
-home's `mods` folder, not in the game folder: `Documents\My Games\NVForever\mods`
-on Windows, `~/.local/share/nvforever/mods` on Linux, or under `NVFOREVER_HOME`
-when it is set.
+### Mods
+Because the Vita streams pre-cooked packs instead of raw PC archives on the fly, mods are cooked into separate profiles on PC:
 
-- Drop a folder or an archive on the mod list. An installer that needs a choice
-  opens its own window. New plugins from that folder appear in the list.
-- Drag a folder to move it. The bottom checked folder wins when two share a file.
-  **Conflicts** marks a shared file green when this folder's copy is used, and red
-  when a lower folder's copy wins (**Hide conflicts** turns the marks off).
-- Drag plugins the same way. **Apply** writes the plugin list and the folder
-  order the launcher uses. It does not link or copy files into the game folder.
-  The base game and a mod installed in `Data` are still read from there. A file
-  of the same name in the mods folder is the one opened.
+```powershell
+nvv-cooker.exe --profile MyMods --mods "ModA.esp,ModB.esm"
+```
 
-A profile is a name you type, plus the folder order and the plugin order on the
-page. The name is one folder name, not a path.
+Copy `profiles/MyMods/cooked` to `ux0:data/newvitas/profiles/MyMods/cooked` on your memory card. Once at least one profile is on the card, a **MODS** entry appears on the Vita's main menu so you can switch between vanilla and any mod profile (each profile keeps its own saves).
 
-- **Save** updates the open profile. **Add profile**, or Enter in the name, stores
-  the same lists under that name in `profiles` next to the mods folder, and asks
-  before it replaces one that already exists. There is no save-location picker.
-  **Save backup** keeps a dated copy of the mod list and the load order.
-  Lowering how many are kept asks before the oldest backups are deleted.
-  The mods themselves stay. **Load backup** writes that copy into a profile.
-  None of these copy mod files.
-  A profile folder holds:
-  - `modlist.txt` — one mod a line, in Mod Organizer 2's form, so MO2 can read it.
-    `+` is enabled, `-` is disabled, and a separator is `-Name_separator`.
-    Right-click a row for a separator above or below it. Double-click a separator to
-    rename it. The winning mod is first in the file. The page shows that mod last.
-  - `locks.txt` — the locked mods, one a line (MO2's list has no lock mark).
-  - `plugins.txt` — plugins that are enabled, a `*` before the name.
-  - `loadorder.txt` — every plugin on the page, first loaded first.
-  - `note.txt` — the note on the profile.
-  - `archives.txt` — archive names stored with the profile, one a line.
-- **Load** puts that profile's mod list and load order on the page. It does not
-  copy a mod. Profiles are saved only in the launcher's `profiles` folder. A
-  profiles folder dropped on the path line (an older instance's) can be read and
-  loaded, and nothing is written into it.
+Mods made of plugins, quests, and assets (`Data` loose files + `.esp`/`.esm`) work. Mods that need PC `.dll` engine plugins or ENB won't load, though many script-extender functions (xNVSE / JIP / JohnnyGuitar) built into NVForever's clean-room script VM still run.
 
-**Apply** and **Load** do not write the game `Data` folder. Loose files in the
-launcher's Overwrite folder become a mod from the mod list's right-click menu,
-**Make mod below**. The new mod sits under that row. The game folder is not
-used. Reading another program's instance with `--mo2` stays read-only.
+### Bringing over a PC save (`.fos`)
+Drop any vanilla/DLC PC `.fos` save (and its `.nvse` co-save, if it has one) into `ux0:data/newvitas/import/` on your Vita — an **IMPORT** option will show up on the main menu to convert and load it right on the console. You can also convert saves on PC ahead of time:
 
-You can still drop an archive onto the Mods page. **Quick Install** opens.
-OK uses the archive as it is. Manual lists the files, and `<data>` is the
-folder that becomes the mod. Nothing is copied until OK, and it is not copied
-into Data.
+```powershell
+nvv-fosimport.exe "C:\Users\<you>\Documents\My Games\FalloutNV\Saves\Save 12.fos" cooked
+```
 
-Script extenders (xNVSE, JIP LN, JohnnyGuitar and several smaller ones) are built into the
-engine: their script functions run without the plugin `.dll` files, which NVForever never
-loads. A mod that needs a plugin's engine patches, or a function not built yet, may not work.
+Then copy the generated save slot folder into `ux0:data/newvitas/saves/`. Your original `.fos` file is only read.
 
 ## Building from source
 
 Needs [Rust](https://rustup.rs) and Python 3.11+.
 
-On Apple Silicon, use a native Rust toolchain and Xcode Command Line Tools. The command
-below builds the macOS executable; it uses Metal and reads the same `Data` directory as
-the Windows version. You don't need to run `FalloutNV.exe`. Settings, saves and logs on
-macOS go in `~/Library/Application Support/NVForever`.
+### PC cooker & tools (Windows)
+```powershell
+cd newvitas
+powershell -File package-cooker.ps1
+```
+Builds all host cooking binaries in release mode and bundles them with NVForever's format schemas into `newvitas/dist/newvitas-cooker/`.
+
+### PS Vita `.vpk` (WSL Ubuntu)
+Needs a hard-float [VitaSDK](https://vitasdk.org/) setup (`vita-env.sh`), nightly Rust (`rust-src`), and `cargo-vita`:
 
 ```bash
-cd engine
-cargo run --release --bin nvforever -- --data "<path to Fallout New Vegas>/Data"
+cd newvitas
+./build-vpk.sh
 ```
+Produces `newvitas/out/newvitas.vpk` (plus `newvitas/out/newvitas.unstripped.elf` with debug line tables for `arm-vita-eabi-addr2line` on crash dumps).
 
-The launcher is a separate program, from the repository root:
+## Bugs & logs
 
-```bash
-cargo build --release --locked -p nvf-launcher
-```
+Crash dumps and runtime logs on the Vita are written to `ux0:data/newvitas/log.txt` (and `ux0:data/` `.psp2dmp` dumps). Never attach copyrighted game files or cooked assets when reporting issues.
 
-The program is `target/release/nvforever-launcher` (`nvforever-launcher.exe` on Windows).
+## Credits & Licence
 
-Experimental Android source builds: [docs/android.md](docs/android.md) (device qualification pending).
+- **[NVForever](https://github.com/LootJunkieAzza/NVForever)** (`LootJunkieAzza` and contributors) — clean-room *Fallout: New Vegas* format parsers, world/combat rules, AI, and script/quest simulation crates that power the game layer.
+- **[VitaSDK](https://vitasdk.org/)** and **[vitaGL](https://github.com/Rinnegatamante/vitaGL)** (`Rinnegatamante`) — PS Vita toolchain and OpenGL/GXM driver.
 
-More: [docs/development.md](docs/development.md) (build, test, options, tools) ·
-[docs/status.md](docs/status.md) (what's built and what's left) ·
-[open issues](https://github.com/LootJunkieAzza/NVForever/issues) (the work to do).
-
-## Community
-
-Chat, questions and playtesting: [Discord](https://discord.gg/ECAY3KHFq).
-
-## Bugs
-
-Report bugs and differences from the original with the
-[issue forms](https://github.com/LootJunkieAzza/NVForever/issues/new/choose). Crash
-reports are written to `Documents\My Games\NVForever\logs`. Never attach game files.
-
-## Contributing
-
-Pull requests are welcome. Read [CONTRIBUTING.md](CONTRIBUTING.md) first: the clean-room
-rules there decide what can be merged.
-
-## Support
-
-NVForever is free. If you'd like to support it: [ko-fi.com/lootjunkieazza](https://ko-fi.com/lootjunkieazza).
-Donations buy nothing extra; you still need your own copy of the game.
-
-## Licence
-
-GPL-3.0-or-later; see [LICENSE](LICENSE) and [LEGAL.md](LEGAL.md#licence).
+Licensed under **GPL-3.0-or-later**; see [LICENSE](LICENSE) and [nvforever/LEGAL.md](nvforever/LEGAL.md).
