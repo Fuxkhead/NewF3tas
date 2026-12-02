@@ -38,11 +38,12 @@ the ESM audit, the extender census, the function registry and the code were read
 - [x] Every function the shipped scripts and conditions use (400): no stub left; 6 deliberate no-ops — [script-stubs](docs/design/script-stubs.md), `tools/smoke/expected/script-stubs.toml`
 - [x] Vanilla condition functions only mods use, batch of 2026-12-02: GetPCInFaction,
   GetPCIsClass, SameFactionAsPC, SameRaceAsPC, SameRace, IsActorEvil, GetIsPlayableRace,
-  ChallengeLocked, GetWindSpeed, GetTalkedToPCParam; IsTorchOut a no-op — `crates/fnv-game/src/functions/conditions_rest.rs`, [script-stubs §6](docs/design/script-stubs.md)
-- [ ] Vanilla condition functions still unregistered (they read 0 and are traced as
-  unhandled in a mod's CTDA): GetActorsInHigh, GetAmountSoldStolen,
-  GetArmorRatingUpperBody, GetClothingValue, GetDialogueEmotionValue, GetGold,
-  GetThreatRatio, GetWalkSpeed, IsContinuingPackagePCNear, IsKillerObject — [script-stubs §6](docs/design/script-stubs.md)
+  ChallengeLocked, GetWindSpeed, GetTalkedToPCParam; IsTorchOut a no-op; second batch:
+  GetActorsInHigh, GetArmorRatingUpperBody, IsContinuingPackagePCNear; GetDialogueEmotionValue
+  a no-op — `crates/fnv-game/src/functions/conditions_rest.rs`, [script-stubs §6](docs/design/script-stubs.md)
+- [ ] Vanilla condition functions still unregistered, no rule to go by (they read 0 and are
+  traced as unhandled in a mod's CTDA): GetAmountSoldStolen, GetGold, GetClothingValue,
+  GetThreatRatio, GetWalkSpeed, IsKillerObject — [script-stubs §6](docs/design/script-stubs.md)
 - [~] Vanilla functions with no number in the table (138, nearly all console and
   debugging commands; 51 answer by name from source and the console): the GECK's byte
   encoding is not observed, so compiled mod bytes cannot reach them — [player-source-commands](docs/spec-notes/player-source-commands.md), `functions/player_source.rs`
@@ -157,3 +158,14 @@ the ESM audit, the extender census, the function registry and the code were read
    NVForever feature, the retail game has none) and in-place loading (left out by design,
    save-load.md §6.1). Each needs an observer capture, an owner decision or an engine
    build, which this machine cannot do without fetching the engine's crates.
+5. Mods' functions, second batch: GetActorsInHigh, GetArmorRatingUpperBody and
+   IsContinuingPackagePCNear built, GetDialogueEmotionValue a no-op (the catalogue says it
+   always returns 0); the unhandled-function census 33/64 → 33/60, `no_op` 6 → 7. Tests:
+   `conditions_rest_tests.rs`, `nvse_gaps_proc_level_tests.rs`, `tests/armo_overrides.rs`,
+   `tests/package_choice.rs`. Checked: `cargo test --release -p fnv-game -p fnv-script
+   -p fnvtool` (all pass but the same pre-existing failure as entry 1), clippy `-D warnings`
+   on fnv-game, `fnvtool script stubs` over the ten masters (stubs 0, no_op 7,
+   unhandled_used 0, unnamed_called 1). The six left have no rule in the catalogue (what
+   GetGold and GetAmountSoldStolen return in New Vegas, what "clothing value" is, the
+   one-to-one threat ratio's formula, GetWalkSpeed's unit, IsKillerObject's meaning): an
+   observer capture would settle them. No Vita-side change: the port links `fnv-game`.

@@ -131,3 +131,16 @@ fn level_zero_excludes_unloaded_package_actors_and_tracks_loaded_relocations_and
     g.world.set_deleted(spawned_loaded, true).unwrap();
     assert_eq!(proc_level_refs(&mut g, 0), Some(vec![ACTOR_FAR_PKG]));
 }
+
+#[test]
+fn get_actors_in_high_counts_level_zero() {
+    let f = fixture();
+    let mut g = game(&f);
+    assert_eq!(query_num(&mut g, "GetActorsInHigh"), 0.0, "no loaded cell");
+    g.loaded_cells.insert(CELL_LOADED);
+    // ACTOR_LOADED only: ACTOR_DISABLED is disabled, the far ones are not loaded.
+    assert_eq!(query_num(&mut g, "GetActorsInHigh"), 1.0);
+    g.set_actor_place(ACTOR_FAR_IDLE, Some(CELL_LOADED), [0.0; 3], 0.0).unwrap();
+    assert_eq!(query_num(&mut g, "GetActorsInHigh"), 2.0, "an actor walked into a loaded cell");
+    assert_eq!(query_num(&mut g, "GetActorsInHigh") as usize, proc_level_refs(&mut g, 0).unwrap().len());
+}

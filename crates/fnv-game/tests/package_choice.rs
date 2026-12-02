@@ -437,13 +437,16 @@ fn continue_if_pc_near_keeps_the_package_while_the_player_is_in_the_cell() {
     let mut g = game(&f, None);
     let shop = id(REF_F);
     assert_eq!(g.update_package(shop), Some(id(P_SHOP)));
+    assert_eq!(continuing(&mut g, shop), 0.0, "open hours: held, but it wants no other");
     // Closing time with the player in the shop: it stays open.
     set(&mut g, G_HOUR, 21.0);
     assert_eq!(g.package_held(shop), Some("continue if PC near"));
+    assert_eq!(continuing(&mut g, shop), 1.0, "IsContinuingPackagePCNear");
     assert_eq!(g.update_package(shop), Some(id(P_SHOP)));
     // The player leaves the cell.
     g.world.get(FormId::PLAYER_REF).unwrap().cell = Some(FormId(CELL_FAR));
     assert_eq!(g.package_held(shop), None);
+    assert_eq!(continuing(&mut g, shop), 0.0, "not held");
     assert_eq!(g.update_package(shop), Some(id(P_DEFAULT)));
 }
 
@@ -1193,4 +1196,13 @@ fn script_relocation_releases_must_complete_hold_without_dropping_a_still_valid_
     // Once its conditions also fail, the next periodic choice drops it to the fallback.
     set(&mut g, G_SWITCH, 0.0);
     assert_eq!(g.update_package(e), Some(id(P_DEFAULT)));
+}
+
+/// `actor.IsContinuingPackagePCNear`, as a script asks it.
+fn continuing(g: &mut Game, actor: FormId) -> f64 {
+    let ctx = fnv_game::game::RunCtx { self_ref: Some(actor), ..Default::default() };
+    match g.run_query("Begin Function {}\nSetFunctionValue (IsContinuingPackagePCNear)\nEnd\n", ctx).unwrap() {
+        fnv_script::vm::XVal::Num(n) => n,
+        other => panic!("{other:?}"),
+    }
 }

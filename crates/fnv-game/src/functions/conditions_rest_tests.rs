@@ -245,3 +245,31 @@ fn talked_to_pc_param_and_the_unused_torch() {
     assert!(matches!(crate::functions::lookup(0x1066), Some(crate::functions::Kind::NoOp(_))), "IsTorchOut");
     assert_eq!(ask(&mut g, &types, 0x1066, 0, NPC_EVIL), 0.0);
 }
+
+/// The second batch (2026-12-02): opcode, name, CTDA parameter types.
+const SECOND: [(u16, &str, &[&str]); 4] = [
+    (0x122D, "GetActorsInHigh", &[]),
+    (0x1112, "GetArmorRatingUpperBody", &[]),
+    (0x1096, "IsContinuingPackagePCNear", &[]),
+    (0x11B4, "GetDialogueEmotionValue", &[]),
+];
+
+#[test]
+fn the_second_batch_is_registered_and_reads_zero_with_nothing_there() {
+    // Their states are tested where the fixtures for them are: the loaded actors in
+    // `nvse_gaps_proc_level_tests.rs`, worn armour in `tests/armo_overrides.rs`, packages
+    // in `tests/package_choice.rs`.
+    let f = fixture();
+    let types = ParamTypes::from_catalogue(&f.catalogue);
+    for (op, name, want) in SECOND {
+        assert!(crate::functions::lookup(op).is_some(), "{name} is not registered");
+        assert_eq!(f.data.table.by_name(name), Some(op), "{name}'s opcode in the function table");
+        let got = types.0.get(&(op - 0x1000)).unwrap_or_else(|| panic!("{name}: no condition parameter types"));
+        assert_eq!(got, &want.iter().map(|s| s.to_string()).collect::<Vec<_>>(), "{name}");
+    }
+    assert!(matches!(crate::functions::lookup(0x11B4), Some(crate::functions::Kind::NoOp(_))), "GetDialogueEmotionValue");
+    let mut g = game(&f);
+    for (op, _, _) in SECOND {
+        assert_eq!(ask(&mut g, &types, op, 0, NPC_EVIL), 0.0, "0x{op:04X}");
+    }
+}

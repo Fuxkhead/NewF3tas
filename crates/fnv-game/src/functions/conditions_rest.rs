@@ -116,6 +116,57 @@ pub fn get_talked_to_pc_param(g: &mut Game, _ctx: &Ctx, a: &Args) -> Result<Valu
     yes(g.extra.get(&who).is_some_and(|e| e.talked_to_pc))
 }
 
+/// `GetActorsInHigh`: how many actors are in the high process, "those in the loaded
+/// interior or the loaded exterior cells around the player" (condition index 557)
+/// [documented: catalogue summary]: the enabled actors `GetActorsByProcessingLevel 0`
+/// lists (`nvse_gaps`), which leaves out the player [observed there: level 0 excludes
+/// Player; hypothesis: that this count does too].
+pub fn get_actors_in_high(g: &mut Game, _ctx: &Ctx, _a: &Args) -> Result<Value, String> {
+    let n = crate::nvse_gaps::loaded_processing_actors(g).into_iter().filter(|&r| g.world.is_enabled(r).unwrap_or(false)).count();
+    Ok(Value::Num(n as f64))
+}
+
+/// `actor.GetArmorRatingUpperBody`: the weight class of the armour the caller wears on its
+/// upper body, 0 with none, 1 light, 2 medium or heavy (condition index 274)
+/// [documented: catalogue summary]. The item is the one `combat::worn_armor_class` reads
+/// (an equipped ARMO on the Upper Body slot, with any session override); "none" is no
+/// such item [hypothesis: clothing on the upper body reads as its class, light, since
+/// its record has no separate "none"].
+pub fn get_armor_rating_upper_body(g: &mut Game, ctx: &Ctx, _a: &Args) -> Result<Value, String> {
+    use fnv_sim::forms::{ArmorClass, ItemKind};
+    let r = ctx.subject()?;
+    let w = &g.world;
+    let class = w
+        .equipment(r)
+        .unwrap_or_default()
+        .into_iter()
+        .find(|&i| w.resolve_item(i).is_some_and(|it| it.kind == ItemKind::Armor) && w.effective_slots(i).is_some_and(|s| s & crate::detection::UPPER_BODY != 0))
+        .map(|i| w.effective_armor_class(i).unwrap_or(ArmorClass::Light));
+    Ok(Value::Num(match class {
+        None => 0.0,
+        Some(ArmorClass::Light) => 1.0,
+        Some(ArmorClass::Medium | ArmorClass::Heavy) => 2.0,
+    }))
+}
+
+/// `actor.IsContinuingPackagePCNear`: 1 when the caller would leave its current package
+/// but is held on it because the package is Continue If PC Near and the player is in its
+/// cell (condition index 150) [documented: catalogue summary and notes]. Held as the
+/// periodic choice holds it ([`Game::package_held`]); "would leave" is the package no
+/// longer valid for it ([`Game::check_package`]: out of its schedule, its conditions
+/// failing …) or its timed end due [hypothesis: the documented "even if the package
+/// should have expired"; whether another package would be valid is not asked].
+pub fn is_continuing_package_pc_near(g: &mut Game, ctx: &Ctx, _a: &Args) -> Result<Value, String> {
+    let r = ctx.subject()?;
+    if g.package_held(r) != Some("continue if PC near") {
+        return yes(false);
+    }
+    let Some(p) = g.extra.get(&r).and_then(|e| e.current_package) else { return yes(false) };
+    let now = g.world.calendar().map(|c| c.days_passed as f64).unwrap_or(0.0);
+    let due = g.extra.get(&r).is_some_and(|e| e.package_ends.is_some_and(|(q, until)| q == p && now >= until));
+    yes(due || g.check_package(r, p) != crate::package::PackageCheck::Valid)
+}
+
 #[cfg(test)]
 #[path = "conditions_rest_tests.rs"]
 mod conditions_rest_tests;
