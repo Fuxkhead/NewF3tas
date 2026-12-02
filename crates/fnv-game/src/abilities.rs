@@ -365,11 +365,21 @@ impl Game<'_> {
         let mut actors = placements.actors.clone();
         actors.extend(self.moved.iter().filter(|r| is_actor(r)));
         actors.extend(self.created_actors());
-        actors.extend(self.extra.iter().filter(|(r, e)| e.current_package.is_some() && is_actor(r)).map(|(r, _)| *r).filter(|r| self.cell_of(*r).is_some_and(|c| self.loaded_cells.contains(&c))));
+        // The two walks over every actor's extra state, kept for 15 frames (or until the
+        // cells change): ~6 ms a frame on a Vita.
+        let fresh = matches!(&self.effects_extra_cache, Some((at, cells, _)) if *cells == self.loaded_cells && self.frame.saturating_sub(*at) < 15);
+        if !fresh {
+            let mut set: BTreeSet<FormId> = self.extra.iter().filter(|(r, e)| e.current_package.is_some() && is_actor(r)).map(|(r, _)| *r).filter(|r| self.cell_of(*r).is_some_and(|c| self.loaded_cells.contains(&c))).collect();
+            set.retain(|r| self.effects_loaded(*r));
+            set.extend(self.extra.iter().filter(|(_, x)| !x.dispelled.is_empty()).map(|(r, _)| *r));
+            self.effects_extra_cache = Some((self.frame, self.loaded_cells.clone(), set));
+        }
         actors.retain(|r| self.effects_loaded(*r));
+        if let Some((_, _, set)) = &self.effects_extra_cache {
+            actors.extend(set.iter().copied());
+        }
         actors.insert(FormId::PLAYER_REF);
         actors.extend(self.effects.iter().filter(|e| e.worn.is_some() || self.is_ability_effect(e)).map(|e| e.target));
-        actors.extend(self.extra.iter().filter(|(_, x)| !x.dispelled.is_empty()).map(|(r, _)| *r));
         actors
     }
 

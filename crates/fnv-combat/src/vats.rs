@@ -22,7 +22,7 @@ use crate::vec::{self, V3};
 
 /// The attack AP cost of each kind of weapon (`fActionPointsAttack…`), for weapons
 /// without their own.
-#[derive(Debug, Clone, Copy, PartialEq, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, serde::Deserialize)]
 pub struct ApAttack {
     pub pistol: f32,
     pub rifle: f32,
@@ -60,7 +60,7 @@ pub fn shot_ap_cost(w: &WeaponStats, a: &ApAttack) -> f32 {
 /// WeapBaseballBat skill 50, 2.0, 35 AP beside its attack's 25, the page's Grand Slam
 /// "200 %, +10"; WeapNVMachete 0.7, 16 beside 20, Back Slash "70 %, -4"; so AP is the
 /// special attack's whole cost, and a weapon without one has 0 and 0].
-#[derive(Debug, Clone, Copy, PartialEq, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, serde::Deserialize)]
 pub struct SpecialAttack {
     /// The actor effect it puts on the target (WeapSledgehammer's knocks down), if any.
     pub effect: Option<FormId>,
@@ -97,7 +97,7 @@ impl SpecialAttack {
 }
 
 /// One marked shot.
-#[derive(Debug, Clone, Copy, PartialEq, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, serde::Deserialize)]
 pub struct Mark {
     /// The actor's reference.
     pub target: FormId,
@@ -108,7 +108,7 @@ pub struct Mark {
 }
 
 /// Why a mark was not taken.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, serde::Deserialize)]
 pub enum Refusal {
     /// The AP left after the reservations does not cover another shot.
     ActionPoints,
@@ -130,7 +130,7 @@ impl Refusal {
 const AP_EPSILON: f32 = 1e-3;
 
 /// The marks of one stay in VATS mode, in order.
-#[derive(Debug, Clone, Default, Serialize)]
+#[derive(Debug, Clone, Default, Serialize, serde::Deserialize)]
 pub struct MarkQueue {
     marks: Vec<Mark>,
     /// AP per shot.
@@ -218,7 +218,7 @@ impl MarkQueue {
 }
 
 /// How a weapon's marks are spent (§16) [design].
-#[derive(Debug, Clone, Copy, PartialEq, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, serde::Deserialize)]
 pub enum AttackStyle {
     /// One shot a mark (a shotgun's is all its pellets).
     Single,
@@ -577,7 +577,7 @@ pub fn restored_damage(damage: f32, max: f32, rate: f32, dt: f32) -> f32 {
 
 /// The VATS settings the classic style reads (docs/design/vats-classic.md §3, §7): from
 /// the load order, the defaults below where it has none.
-#[derive(Debug, Clone, Copy, PartialEq, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, serde::Deserialize)]
 pub struct ClassicTuning {
     /// `fVATSMaxEngageDistance`: actors farther than this are not targets, units
     /// [documented: fallout.wiki "Fallout 3 V.A.T.S.", game settings table, 5000].
@@ -603,7 +603,7 @@ pub fn playback_damage(damage: f32, t: &ClassicTuning) -> f32 {
 
 /// The VATS settings the hit chance reads (docs/design/vats-mode.md §17.1): from the load
 /// order, the GECK wiki's defaults where it has none.
-#[derive(Debug, Clone, Copy, PartialEq, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, serde::Deserialize)]
 pub struct HitTuning {
     /// `fVATSMaxChance`: the highest chance, percent.
     pub max_chance: f32,
@@ -665,7 +665,7 @@ pub fn part_size(actor_value: Option<&str>) -> f32 {
 }
 
 /// What one mark's chance is worked out from.
-#[derive(Debug, Clone, Copy, PartialEq, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, serde::Deserialize)]
 pub struct HitInputs {
     /// The part's base chance, percent: its BPTD To Hit Chance, [`WHOLE_TO_HIT`], or the
     /// held weapon's Base VATS To-Hit Chance.

@@ -44,7 +44,7 @@ impl From<std::io::Error> for EsmError {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(fnv_snap::Snap, Debug, Clone, PartialEq, Eq)]
 pub struct RecordHeader {
     pub sig: [u8; 4],
     /// On-disk payload size (compressed size when compressed).
@@ -118,7 +118,7 @@ pub mod group_type {
     }
 }
 
-#[derive(Debug, Clone)]
+#[derive(fnv_snap::Snap, Debug, Clone)]
 pub struct Record {
     pub header: RecordHeader,
     /// Payload exactly as stored on disk (still compressed if flagged). A zero-copy

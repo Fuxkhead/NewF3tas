@@ -37,7 +37,7 @@ pub enum TableError {
 }
 
 /// How one parameter is encoded (docs/spec-notes/scripts.md §2.4).
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(fnv_snap::Snap, Debug, Clone, PartialEq, Eq)]
 pub enum ParamEnc {
     /// A tagged value: `r`, `n`, `z`, `s`, `f`, `G`, or `r` + `s`/`f`.
     Value,
@@ -50,7 +50,7 @@ pub enum ParamEnc {
 }
 
 /// What follows the parameters of a formatted-message function.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(fnv_snap::Snap, Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TrailerEnc {
     /// u16 count + that many tagged values.
     FormatVars,
@@ -59,7 +59,7 @@ pub enum TrailerEnc {
 }
 
 /// Where a function's parameter encodings come from.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(fnv_snap::Snap, Debug, Clone, Copy, PartialEq, Eq)]
 pub enum EncodingSource {
     /// Observed in shipped bytecode: listed in encodings.json, or called by shipped
     /// scripts with tagged values only.
@@ -71,7 +71,7 @@ pub enum EncodingSource {
     Default,
 }
 
-#[derive(Debug, Clone)]
+#[derive(fnv_snap::Snap, Debug, Clone)]
 pub struct Param {
     pub name: String,
     /// The wiki's free-form type text.
@@ -81,7 +81,7 @@ pub struct Param {
     pub optional: bool,
 }
 
-#[derive(Debug, Clone)]
+#[derive(fnv_snap::Snap, Debug, Clone)]
 pub struct Function {
     pub opcode: u16,
     pub name: String,
@@ -112,7 +112,7 @@ pub struct Function {
 }
 
 /// A function the catalogue lists without an opcode.
-#[derive(Debug, Clone)]
+#[derive(fnv_snap::Snap, Debug, Clone)]
 pub struct Unnumbered {
     pub name: String,
     /// The catalogue's `origin` (`NVSE`, `JIP`, …).
@@ -127,7 +127,7 @@ pub struct Unnumbered {
     pub own_page: bool,
 }
 
-#[derive(Debug, Clone, Default)]
+#[derive(fnv_snap::Snap, Debug, Clone, Default)]
 pub struct FunctionTable {
     pub functions: BTreeMap<u16, Function>,
     /// Begin-block event code → block name.

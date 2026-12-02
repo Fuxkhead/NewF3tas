@@ -36,7 +36,7 @@ pub enum TimeOfDay {
 }
 
 /// One WLST entry: a weather, its chance, and an optional global variable gating it.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(fnv_snap::Snap, Debug, Clone, Copy, PartialEq, Eq)]
 pub struct WeatherChoice {
     pub weather: u32,
     pub chance: i32,
@@ -404,7 +404,7 @@ const WEATHER_DATA: u64 = 3;
 pub const REGION_WEATHER_OVERRIDE: u8 = 1;
 
 /// A region with a weather list (REGN RDAT type 3 + RDWT).
-#[derive(Debug, Clone, Default, PartialEq)]
+#[derive(fnv_snap::Snap, Debug, Clone, Default, PartialEq)]
 pub struct RegionWeather {
     pub form_id: u32,
     pub edid: Option<String>,

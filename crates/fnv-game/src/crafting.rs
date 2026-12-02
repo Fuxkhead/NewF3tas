@@ -28,7 +28,7 @@ use fnv_sim::FormId;
 pub const RECIPE_MENU: u16 = 1077;
 
 /// A recipe (RCPE).
-#[derive(Debug, Clone, PartialEq)]
+#[derive(fnv_snap::Snap, Debug, Clone, PartialEq)]
 pub struct RecipeDef {
     pub form: FormId,
     pub edid: Option<String>,
@@ -61,7 +61,7 @@ impl Default for RecipeDef {
 }
 
 /// A recipe category (RCCT).
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[derive(fnv_snap::Snap, Debug, Clone, Default, PartialEq, Eq)]
 pub struct RecipeCategoryDef {
     pub name: String,
     pub subcategory: bool,

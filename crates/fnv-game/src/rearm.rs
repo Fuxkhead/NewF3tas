@@ -99,7 +99,7 @@ pub enum Class {
 }
 
 /// How good a weapon is for an actor, compared field by field (module notes).
-#[derive(Debug, Clone, Copy, PartialEq, Serialize)]
+#[derive(fnv_snap::Snap, Debug, Clone, Copy, PartialEq, Serialize)]
 pub struct Rank {
     /// Its class is the actor's (always for an actor without one).
     pub own_class: bool,

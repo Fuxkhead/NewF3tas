@@ -18,7 +18,7 @@ use serde_json::Value;
 /// One CTDA condition, kept as stored. Parameters and the reference are file-local
 /// values of the IDLE's defining plugin ([`Idle::plugin`]); their meaning depends on the
 /// function and is decided when conditions are evaluated (Layer 5/6).
-#[derive(Debug, Clone, PartialEq, Serialize)]
+#[derive(fnv_snap::Snap, Debug, Clone, PartialEq, Serialize)]
 pub struct Condition {
     /// Type byte: comparison operator in the top three bits, flags in the low five
     /// [documented: xEdit wbConditionTypeToStr].

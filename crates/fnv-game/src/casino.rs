@@ -8,7 +8,7 @@ use crate::game::Game;
 use fnv_sim::FormId;
 
 /// A casino's record (CSNO; blackjack.md §2).
-#[derive(Debug, Clone, Default, PartialEq)]
+#[derive(fnv_snap::Snap, Debug, Clone, Default, PartialEq)]
 pub struct CasinoDef {
     pub name: String,
     /// The share of the shoe dealt before it is shuffled again (1.0: all of it).

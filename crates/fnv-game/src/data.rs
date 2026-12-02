@@ -18,7 +18,7 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::{Arc, OnceLock};
 
 /// A unit with its decoded program.
-#[derive(Debug, Clone)]
+#[derive(fnv_snap::Snap, Debug, Clone)]
 pub struct Compiled {
     pub unit: ScriptUnit,
     pub program: Program,
@@ -98,7 +98,7 @@ impl Compiled {
 /// Index into [`GameData::units`].
 pub type UnitId = usize;
 
-#[derive(Debug, Clone, Default)]
+#[derive(fnv_snap::Snap, Debug, Clone, Default)]
 pub struct InfoDef {
     pub quest: Option<FormId>,
     /// ANAM: the speaker the line is restricted to.
@@ -165,7 +165,7 @@ pub struct InfoDef {
 
 /// One response of a line (TRDT and the subrecords after it) [documented: xEdit INFO
 /// "Responses"; schema `gameplay.json`].
-#[derive(Debug, Clone, Default, PartialEq)]
+#[derive(fnv_snap::Snap, Debug, Clone, Default, PartialEq)]
 pub struct Response {
     /// TRDT response number (the order responses are said in).
     pub number: u8,
@@ -249,7 +249,7 @@ impl InfoDef {
 }
 
 /// A dialogue topic (DIAL) [documented: xEdit DIAL; schema `gameplay.json`].
-#[derive(Debug, Clone)]
+#[derive(fnv_snap::Snap, Debug, Clone)]
 pub struct TopicDef {
     pub form: FormId,
     pub edid: Option<String>,
@@ -278,7 +278,7 @@ pub struct TopicDef {
 }
 
 /// One INFC / INFX pair of a DIAL.
-#[derive(Debug, Clone, Default, PartialEq)]
+#[derive(fnv_snap::Snap, Debug, Clone, Default, PartialEq)]
 pub struct SharedInfo {
     pub quest: Option<FormId>,
     pub info: Option<FormId>,
@@ -312,7 +312,7 @@ impl TopicDef {
     }
 }
 
-#[derive(Debug, Clone, Default)]
+#[derive(fnv_snap::Snap, Debug, Clone, Default)]
 pub struct MessageDef {
     /// FULL: the title of a message box.
     pub title: Option<String>,
@@ -333,7 +333,7 @@ pub struct MessageDef {
 
 /// A note (NOTE): its type and, for a text note, its text [documented: xEdit
 /// wbDefinitionsFNV.pas NOTE].
-#[derive(Debug, Clone, Default)]
+#[derive(fnv_snap::Snap, Debug, Clone, Default)]
 pub struct NoteDef {
     pub name: Option<String>,
     /// DATA: 0 Sound, 1 Text, 2 Image, 3 Voice.
@@ -370,7 +370,7 @@ impl NoteDef {
 
 /// A terminal (TERM) [documented: xEdit wbDefinitionsFNV.pas TERM; schema
 /// `objects.json`; docs/spec-notes/hacking.md §1].
-#[derive(Debug, Clone, Default)]
+#[derive(fnv_snap::Snap, Debug, Clone, Default)]
 pub struct TerminalDef {
     pub name: Option<String>,
     /// DESC: the welcome text under the header.
@@ -402,7 +402,7 @@ pub mod terminal_flag {
 }
 
 /// One menu item of a terminal: ITXT and what follows it up to the next ITXT.
-#[derive(Debug, Clone, Default)]
+#[derive(fnv_snap::Snap, Debug, Clone, Default)]
 pub struct TerminalItem {
     /// ITXT: the line in the menu.
     pub text: String,
@@ -420,7 +420,7 @@ pub struct TerminalItem {
     pub unit: Option<UnitId>,
 }
 
-#[derive(Debug, Clone, Default)]
+#[derive(fnv_snap::Snap, Debug, Clone, Default)]
 pub struct ActorDef {
     pub sig: [u8; 4],
     /// SNAM entries: faction and rank. The record's own list: with
@@ -601,7 +601,7 @@ pub struct ActorDef {
 /// A leveled actor list (LVLN, LVLC) [documented: xEdit; schema `gameplay.json`]: the
 /// flag "Calculate from all levels <= player's level" (LVLF) and the entries (LVLO) as
 /// (level, actor base or another list), in record order.
-#[derive(Debug, Clone, Default)]
+#[derive(fnv_snap::Snap, Debug, Clone, Default)]
 pub struct LeveledActorDef {
     /// LVLD Chance none, 0–100 (docs/spec-notes/actor-flags.md §6).
     pub chance_none: u8,
@@ -616,7 +616,7 @@ pub struct LeveledActorDef {
 
 /// A region's areas (REGN WNAM, RPLI/RPLD): each area a polygon of worldspace x, y
 /// points (schema `sky.json`).
-#[derive(Debug, Clone, Default)]
+#[derive(fnv_snap::Snap, Debug, Clone, Default)]
 pub struct RegionDef {
     pub world: Option<FormId>,
     pub areas: Vec<Vec<[f32; 2]>>,
@@ -638,7 +638,7 @@ pub const BORDER_REGION: u32 = 0x40;
 /// `sky.json` REGN RDAT, RDWT]: its RDAT flags (bit 0 override,
 /// `fnv_world::sky::REGION_WEATHER_OVERRIDE`) and priority, and the weathers with their
 /// chances and globals.
-#[derive(Debug, Clone, Default, PartialEq)]
+#[derive(fnv_snap::Snap, Debug, Clone, Default, PartialEq)]
 pub struct RegionWeathers {
     pub flags: u8,
     pub priority: u8,
@@ -646,7 +646,7 @@ pub struct RegionWeathers {
 }
 
 /// One RDWT entry: a weather, its chance and the global that gates it.
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(fnv_snap::Snap, Debug, Clone, Copy, PartialEq)]
 pub struct RegionWeather {
     pub weather: FormId,
     pub chance: i32,
@@ -674,7 +674,7 @@ impl RegionDef {
 }
 
 /// A base effect (MGEF DATA) [documented: xEdit MGEF; schema `gameplay.json`].
-#[derive(Debug, Clone, Default)]
+#[derive(fnv_snap::Snap, Debug, Clone, Default)]
 pub struct MagicEffectDef {
     pub flags: u32,
     pub archetype: i64,
@@ -756,7 +756,7 @@ pub const ARCHETYPE_LIMB_CONDITION: i64 = 35;
 
 /// An ingestible's ENIT and ETYP (ALCH) [documented: xEdit ALCH; schema `objects.json`;
 /// GECK wiki Ingestible]. docs/spec-notes/aid-items.md §1.
-#[derive(Debug, Clone, Default, PartialEq)]
+#[derive(fnv_snap::Snap, Debug, Clone, Default, PartialEq)]
 pub struct IngestibleDef {
     pub value: i32,
     /// ENIT flags: 2 Food Item, 4 Medicine.
@@ -916,7 +916,7 @@ mod default_object_tests {
 
 /// One effect of a magic item (EFID + EFIT + its CTDA) on ALCH, SPEL, ENCH and INGR
 /// [documented: xEdit wbEffects; schema `common.json`].
-#[derive(Debug, Clone)]
+#[derive(fnv_snap::Snap, Debug, Clone)]
 pub struct EffectItem {
     pub effect: FormId,
     pub magnitude: u32,
@@ -929,7 +929,7 @@ pub struct EffectItem {
 }
 
 /// Destructible object data (DEST, then DSTD per stage) [documented: xEdit wbDEST].
-#[derive(Debug, Clone, Default)]
+#[derive(fnv_snap::Snap, Debug, Clone, Default)]
 pub struct DestructionDef {
     pub health: i32,
     /// DEST flag "VATS Targetable" [documented: xEdit wbDEST].
@@ -939,7 +939,7 @@ pub struct DestructionDef {
 
 /// One DSTD stage, with its DMDL replacement model when one follows [documented: xEdit
 /// wbDEST; meanings: GECK wiki Destructible Object Stage, owner export 2026-10-09].
-#[derive(Debug, Clone, Default, PartialEq)]
+#[derive(fnv_snap::Snap, Debug, Clone, Default, PartialEq)]
 pub struct DestructionStage {
     pub health_percent: u8,
     pub index: u8,
@@ -962,6 +962,7 @@ impl DestructionStage {
 
 pub use crate::package::PackageDef;
 
+#[derive(fnv_snap::Snap)]
 pub struct GameData {
     pub table: FunctionTable,
     pub param_types: ParamTypes,
@@ -1226,7 +1227,7 @@ pub struct GameData {
 /// An idle animation (IDLE) as far as playing it goes: the file it names and how often
 /// it repeats. The tree and the conditions are read by `fnv_actor::idle`
 /// (docs/spec-notes/animation.md §1.1).
-#[derive(Debug, Clone, PartialEq, Default, serde::Serialize)]
+#[derive(fnv_snap::Snap, Debug, Clone, PartialEq, Default, serde::Serialize)]
 pub struct IdleDef {
     /// `MODL` as stored, relative to `meshes\`; only a name ending in `.kf` is an
     /// animation file (other records name a folder: the inner nodes of the tree).
@@ -1311,7 +1312,7 @@ pub fn idle_children(idles: &HashMap<FormId, IdleDef>) -> HashMap<Option<FormId>
 }
 
 /// A stage of rads or of a Hardcore need (RADS, DEHY, HUNG, SLPD).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(fnv_snap::Snap, Debug, Clone, Copy, PartialEq, Eq)]
 pub struct NeedStage {
     /// The stage record.
     pub stage: FormId,
@@ -1322,7 +1323,7 @@ pub struct NeedStage {
 }
 
 /// A perk or trait (PERK) as the character menus need it.
-#[derive(Debug, Clone, PartialEq, Default, serde::Serialize)]
+#[derive(fnv_snap::Snap, Debug, Clone, PartialEq, Default, serde::Serialize)]
 pub struct PerkDef {
     /// FULL, DESC, ICON (under the textures folder).
     pub name: String,
@@ -1350,7 +1351,7 @@ pub struct PerkDef {
 /// [documented: xEdit wbDefinitionsFNV.pas PERK, the header's type, rank and priority,
 /// `schemas/fnv/gameplay.json`; observed: the DATA and EPFD layouts, docs/spec-notes/
 /// aid-items.md §10].
-#[derive(Debug, Clone, PartialEq, Default)]
+#[derive(fnv_snap::Snap, Debug, Clone, PartialEq, Default)]
 pub struct PerkEntry {
     /// The perk rank it belongs to, 0 for the first.
     pub rank: u8,
@@ -1361,7 +1362,7 @@ pub struct PerkEntry {
     pub ordinal: u32,
 }
 
-#[derive(Debug, Clone, PartialEq, Default)]
+#[derive(fnv_snap::Snap, Debug, Clone, PartialEq, Default)]
 pub enum PerkEffect {
     /// Type 1: the spell is the owner's while it has the perk.
     Ability(FormId),
@@ -1380,7 +1381,7 @@ pub enum PerkEffect {
 
 /// An entry point effect: which entry point, which function, its number, and its
 /// conditions by tab.
-#[derive(Debug, Clone, PartialEq, Default)]
+#[derive(fnv_snap::Snap, Debug, Clone, PartialEq, Default)]
 pub struct EntryPointDef {
     /// DATA byte 0 [observed: the code identifies the entry point, e.g. 23 on Chem
     /// Resistant alone, aid-items.md §10].
@@ -1427,7 +1428,7 @@ impl PerkDef {
 
 /// An actor value's AVIF record: its FULL name, ANAM short name ("PER") [documented:
 /// xEdit wbDefinitionsFNV.pas AVIF "Short Name"], DESC and ICON.
-#[derive(Debug, Clone, PartialEq, Default, serde::Serialize)]
+#[derive(fnv_snap::Snap, Debug, Clone, PartialEq, Default, serde::Serialize)]
 pub struct ActorValueInfo {
     pub name: String,
     pub short_name: String,
@@ -1444,7 +1445,7 @@ fn zstring(b: &[u8]) -> String {
 /// The timing of an image space modifier (IMAD DNAM) [documented: xEdit
 /// wbDefinitionsFNV.pas IMAD DNAM "Animatable" u32, "Duration" f32;
 /// docs/spec-notes/image-modifiers.md §1].
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(fnv_snap::Snap, Debug, Clone, Copy, PartialEq)]
 pub struct ImageModifierDef {
     /// The modifier plays over `duration` seconds and then ends; without the flag it
     /// stays until it is removed.
@@ -1471,7 +1472,7 @@ fn flag_bits(flags: Option<&Json>) -> u32 {
 /// A combat style (CSTY) [documented: layout xEdit wbDefinitionsFNV.pas CSTY, schema
 /// `ai.json`; meanings GECK wiki Combat Style, owner export]: the values the combat AI
 /// uses (docs/design/combat-ai.md §10.4). Percentages as the record has them (0–100).
-#[derive(Debug, Clone, Default, PartialEq)]
+#[derive(fnv_snap::Snap, Debug, Clone, Default, PartialEq)]
 pub struct CombatStyleDef {
     /// Melee decision: base chances to block and to attack; bonuses to the attack chance
     /// when the actor fights hand to hand.
@@ -1736,6 +1737,7 @@ pub const FIELD_SIGS: [[u8; 4]; 56] = [
 /// A record's decoded subrecords, in record order.
 pub type Fields = Vec<([u8; 4], Json)>;
 
+#[derive(fnv_snap::Snap)]
 pub struct RecordFields {
     schema: Schema,
     records: HashMap<FormId, (Record, OnceLock<Fields>)>,
@@ -1896,9 +1898,16 @@ impl StepClock {
     fn lap(&mut self, step: &str) {
         let now = std::time::Instant::now();
         tracing::info!("script build: {step}: {:.0} ms", now.duration_since(self.last).as_secs_f64() * 1e3);
+        if let Some(h) = BUILD_LAP_HOOK.get() {
+            h(step);
+        }
         self.last = now;
     }
 }
+
+/// Called with each step of [`GameData::build`] as it ends, when set (a host measuring the
+/// build: New Vitas reads its heap there).
+pub static BUILD_LAP_HOOK: std::sync::OnceLock<fn(&str)> = std::sync::OnceLock::new();
 
 impl GameData {
     /// Build from a load order. `functions` is the parsed `functions.json` (for the

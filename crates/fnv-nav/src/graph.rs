@@ -32,7 +32,7 @@ pub const MAX_TRI_SPAN: f32 = 65_536.0;
 pub const MAX_QUERY_RADIUS: f32 = 65_536.0;
 
 /// A worldspace or an interior cell (load-order FormIDs).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, serde::Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, serde::Serialize, fnv_snap::Snap)]
 pub enum Space {
     World(u32),
     Interior(u32),
@@ -231,7 +231,7 @@ pub struct NavGraph {
 
 /// A door's lock (XLOC) [documented: xEdit REFR XLOC]. A door with lock data starts
 /// locked [hypothesis, as `fnv_sim::world` assumes].
-#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, fnv_snap::Snap)]
 pub struct DoorLock {
     pub level: u8,
     /// The key that opens it.

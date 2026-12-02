@@ -25,7 +25,7 @@ use std::collections::BTreeMap;
 use crate::form::FormId;
 use crate::forms::{FormStore, ItemKind};
 
-#[derive(Debug, Clone, Copy, Default, PartialEq, Serialize, Deserialize)]
+#[derive(fnv_snap::Snap, Debug, Clone, Copy, Default, PartialEq, Serialize, Deserialize)]
 pub struct Extra {
     /// Condition as a fraction of the item's full health.
     #[serde(skip_serializing_if = "Option::is_none", default)]

@@ -120,7 +120,7 @@ pub fn declares_extender_vars(src: &str) -> bool {
 type Done = (Vec<u8>, Program, usize, Vec<fnv_script::unit::RefSlot>, Vec<fnv_script::VarDecl>);
 
 /// The first error of a unit whose source did not compile.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(fnv_snap::Snap, Debug, Clone, PartialEq, Eq)]
 pub struct SourceError {
     pub line: usize,
     pub kind: &'static str,
@@ -130,7 +130,7 @@ pub struct SourceError {
 }
 
 /// What the source compile made of one unit it picked.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(fnv_snap::Snap, Debug, Clone, PartialEq, Eq)]
 pub struct SourceUnit {
     /// The unit's key (`<plugin>|<owner label>`).
     pub key: String,

@@ -8,6 +8,7 @@ license.workspace = true
 autotests = false
 
 [dependencies]
+fnv-snap = { path = "../fnv-snap" }
 fnv-esm = { path = "../fnv-esm" }
 fnv-sim = { path = "../fnv-sim" }
 fnv-world = { path = "../fnv-world" }

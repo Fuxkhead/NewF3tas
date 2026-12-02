@@ -12,7 +12,7 @@ use serde::Serialize;
 use crate::data::CombatForms;
 
 /// Game settings used by the damage, critical, spread, knockdown and knockback rules.
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, serde::Deserialize)]
 pub struct Rules {
     // Weapon Damage Formula
     pub damage_weapon_mult: f32,
@@ -122,6 +122,7 @@ pub struct Rules {
     /// The VATS settings of the classic style (docs/design/vats-classic.md §3, §7).
     pub vats_classic: crate::vats::ClassicTuning,
     /// Settings not found in the load order (their defaults were used).
+    #[serde(skip_deserializing)]
     pub defaulted: Vec<&'static str>,
 }
 
@@ -321,7 +322,7 @@ impl Rules {
 }
 
 /// NVForever's own combat numbers [design]. Each says what it shapes.
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, serde::Deserialize)]
 pub struct CombatTuning {
     /// Armour never takes more than this share of a hit away (DT floor, §5.3).
     pub dt_floor: f32,

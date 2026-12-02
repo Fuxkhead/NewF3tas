@@ -177,7 +177,7 @@ pub fn normal_map_beside(texture: &str) -> Option<String> {
     Some(format!("{}_n{}", &texture[..dot], &texture[dot..]))
 }
 
-#[derive(Debug, Clone, Copy)]
+#[derive(fnv_snap::Snap, Debug, Clone, Copy)]
 enum Location {
     Archive { archive: usize, folder: usize, file: usize },
     Loose,

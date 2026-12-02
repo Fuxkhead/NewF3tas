@@ -204,7 +204,7 @@ fn lex(src: &str, first_line: usize) -> Result<Vec<Tk>, Diag> {
 
 // ---------------------------------------------------------------- tree
 
-#[derive(Debug, Clone)]
+#[derive(fnv_snap::Snap, Debug, Clone)]
 enum E {
     Num(String),
     Str(Vec<SP>),
@@ -222,25 +222,25 @@ enum E {
     Lambda { params: Vec<(String, String)>, body: LBody },
 }
 
-#[derive(Debug, Clone)]
+#[derive(fnv_snap::Snap, Debug, Clone)]
 enum SP {
     Lit(String),
     E(E),
 }
 
-#[derive(Debug, Clone)]
+#[derive(fnv_snap::Snap, Debug, Clone)]
 enum LBody {
     Block(Vec<S>),
     Expr(Box<E>),
 }
 
-#[derive(Debug, Clone)]
+#[derive(fnv_snap::Snap, Debug, Clone)]
 struct S {
     line: usize,
     k: SK,
 }
 
-#[derive(Debug, Clone)]
+#[derive(fnv_snap::Snap, Debug, Clone)]
 enum SK {
     Decl(String, Vars),
     Expr(E),
@@ -256,7 +256,7 @@ enum SK {
     Block(Vec<S>),
 }
 
-#[derive(Debug, Clone)]
+#[derive(fnv_snap::Snap, Debug, Clone)]
 enum ForVar {
     Plain(String, String),
     Destructure(Vec<Option<(String, String)>>),
@@ -265,6 +265,7 @@ enum ForVar {
 /// Declared names and their values.
 type Vars = Vec<(String, Option<E>)>;
 
+#[derive(fnv_snap::Snap)]
 enum Item {
     Name(String),
     Decl(usize, String, Vars),

@@ -165,6 +165,13 @@ pub struct GameConfig {
     /// interval is about 10 seconds [documented: GECK wiki, How Are Packages Evaluated].
     #[serde(default)]
     pub package_interval: Option<f64>,
+    /// At most this many quest scripts whose delay is a second or more run in one frame; the
+    /// rest, still due, run in the frames after (a few frames late, once: they then stay
+    /// apart). `None` (the default): every due script runs at once. For slow hosts: the
+    /// quests of a new game all start together, so with the default delay of 5 seconds
+    /// hundreds of scripts came due in the same frame [design: New Vitas, 2026-11-30].
+    #[serde(default)]
+    pub quest_scripts_per_frame: Option<usize>,
     /// A Goodbye line the player chooses closes the conversation at once and the actor
     /// finishes it in the world (`Game::say_farewell`, issue #1606). Off (the default):
     /// the line is said in the conversation and holds the player like the lines before
@@ -185,9 +192,20 @@ fn yes() -> bool {
     true
 }
 
+/// How long the last [`Game::tick`] spent, microseconds: before the quest scripts, in the quest
+/// scripts, in the references' scripts, after them; and how many quest scripts ran. A host's
+/// aid for finding a slow frame (New Vitas logs it for a tick over 20 ms).
+#[allow(clippy::declare_interior_mutable_const)]
+const TICK_ZERO: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+/// A tick's marks (microseconds from its start): 0 before the quest scripts, 1 after them,
+/// 2 after the references' scripts, 4 the quests run; 5 after the carried items' scripts, 6
+/// the side menu's blocks, 7 the loaded actors' effects, 8 the effects and needs, 9 the
+/// dialogue, 10 the packages, 11 the image modifiers (New Vitas's slow-frame log).
+pub static TICK_US: [std::sync::atomic::AtomicU32; 12] = [TICK_ZERO; 12];
+
 impl Default for GameConfig {
     fn default() -> Self {
-        GameConfig { frame_seconds: 1.0 / 60.0, strict: false, trace_locals: false, seed: 0, max_steps: 100_000, modal_message_boxes: true, package_interval: None, goodbye_at_once: false, answer_ok_boxes: false }
+        GameConfig { frame_seconds: 1.0 / 60.0, strict: false, trace_locals: false, seed: 0, max_steps: 100_000, modal_message_boxes: true, package_interval: None, quest_scripts_per_frame: None, goodbye_at_once: false, answer_ok_boxes: false }
     }
 }
 
@@ -1843,6 +1861,13 @@ pub struct Game<'a> {
     pub form_lists: BTreeMap<FormId, Vec<FormId>>,
     pub loaded_cells: BTreeSet<FormId>,
     pub(crate) placed_effect_actors: Option<crate::abilities::PlacedEffectActors<'a>>,
+    /// The periodic package choice's actors as last gathered: the frame, the loaded cells
+    /// then, the set (`Game::tick_packages`; gathered again when the cells change or every
+    /// 120 frames).
+    pub(crate) package_actor_cache: Option<(u64, BTreeSet<FormId>, BTreeSet<FormId>)>,
+    /// The loaded actors with a package and those with a dispelled ability as last gathered
+    /// for the effects (`Game::effects_actors`; again when the cells change or every 15 frames).
+    pub(crate) effects_extra_cache: Option<(u64, BTreeSet<FormId>, BTreeSet<FormId>)>,
     /// Scripted references a script moved (they may have left their authored cell).
     pub moved: BTreeSet<FormId>,
     /// References other than the player that a script put somewhere (MoveTo or a door) since the
@@ -2897,6 +2922,8 @@ impl<'a> Game<'a> {
             form_lists: BTreeMap::new(),
             loaded_cells: BTreeSet::new(),
             placed_effect_actors: None,
+            package_actor_cache: None,
+            effects_extra_cache: None,
             moved: BTreeSet::new(),
             teleported: BTreeSet::new(),
             rotations: BTreeMap::new(),
@@ -4870,6 +4897,10 @@ impl<'a> Game<'a> {
     /// plugins' message boxes, which opened one at a time as their start-game quests
     /// ran, each after the previous one was closed, layer5-captures.md §10.1–10.2].
     pub fn tick(&mut self) {
+        let tick_t0 = std::time::Instant::now();
+        for a in &TICK_US {
+            a.store(0, std::sync::atomic::Ordering::Relaxed);
+        }
         self.frame += 1;
         self.sync_knvse_ini();
         self.temp_refs.clear();
@@ -5022,7 +5053,7 @@ impl<'a> Game<'a> {
         // A replication guest leaves the story's quests to the host (`Game::story_plugins`),
         // except those its own scripts started (`Game::guest_own_quests`).
         let story = if self.world_logic_off { self.story_plugins.clone() } else { Vec::new() };
-        let due: Vec<(FormId, FormId)> = self
+        let due = self
             .quests
             .iter_mut()
             .filter(|(_, s)| scripts && s.running)
@@ -5033,11 +5064,26 @@ impl<'a> Game<'a> {
                 let counter = if in_menu { &mut s.since_menu_run } else { &mut s.since_run };
                 *counter += dt;
                 let delay = s.delay.unwrap_or_else(|| def.script_delay());
-                (*counter + 1e-9 >= delay).then_some((*q, script))
+                (*counter + 1e-9 >= delay).then_some((*q, script, delay, *counter - delay))
             })
-            .collect();
+            .collect::<Vec<_>>();
+        // A host's budget (`GameConfig::quest_scripts_per_frame`): the scripts with a delay
+        // under a second always run; of the others the most overdue first, up to the budget.
+        let due: Vec<(FormId, FormId)> = match self.cfg.quest_scripts_per_frame {
+            Some(budget) => {
+                let (quick, mut slow): (Vec<_>, Vec<_>) = due.into_iter().partition(|d| d.2 < 1.0);
+                slow.sort_by(|a, b| b.3.total_cmp(&a.3).then(a.0.cmp(&b.0)));
+                slow.truncate(budget.max(1));
+                let mut all: Vec<_> = quick.into_iter().chain(slow).collect();
+                all.sort_by_key(|d| d.0);
+                all.into_iter().map(|d| (d.0, d.1)).collect()
+            }
+            _ => due.into_iter().map(|d| (d.0, d.1)).collect(),
+        };
         // A menu opened during this frame's GameMode holds the rest of it.
         let held = |g: &Game| !in_menu && g.in_menu();
+        TICK_US[0].store(tick_t0.elapsed().as_micros() as u32, std::sync::atomic::Ordering::Relaxed);
+        TICK_US[4].store(due.len() as u32, std::sync::atomic::Ordering::Relaxed);
         for (q, script) in due {
             if held(self) {
                 break;
@@ -5055,6 +5101,7 @@ impl<'a> Game<'a> {
             }
             self.run_event(key, script, ev, subject, RunCtx { quest: Some(q), ..Default::default() });
         }
+        TICK_US[1].store(tick_t0.elapsed().as_micros() as u32, std::sync::atomic::Ordering::Relaxed);
         let active = if scripts && world_logic { self.active_refs() } else { Vec::new() };
         // Doors opened or closed since the last frame, by anyone (OnOpen, OnClose).
         self.watch_doors(&active);
@@ -5075,6 +5122,7 @@ impl<'a> Game<'a> {
                 self.run_event(key, script, ev, subject, RunCtx { self_ref: Some(r), ..Default::default() });
             }
         }
+        TICK_US[2].store(tick_t0.elapsed().as_micros() as u32, std::sync::atomic::Ordering::Relaxed);
         let holder = FormId::PLAYER_REF;
         for (item, script) in if scripts { self.carried_scripts(holder, ev) } else { Vec::new() } {
             if held(self) {
@@ -5089,14 +5137,17 @@ impl<'a> Game<'a> {
                 self.run_event(key, script, ev, subject, RunCtx { self_ref: None, action_ref: Some(holder), quest: None });
             }
         }
+        TICK_US[5].store(tick_t0.elapsed().as_micros() as u32, std::sync::atomic::Ordering::Relaxed);
         // NVForever's VATS is no menu: its `Begin MenuMode 1056` blocks run beside
         // GameMode while it marks (`menus::VATS`).
         if !in_menu && !held(self) && self.side_menu() == Some(menus::VATS) {
             self.side_blocks(menus::VATS);
         }
+        TICK_US[6].store(tick_t0.elapsed().as_micros() as u32, std::sync::atomic::Ordering::Relaxed);
         // Abilities and worn enchantments follow the loaded actors and what they wear,
         // menus included (an item equipped in the Pip-Boy).
         self.sync_loaded_actor_effects();
+        TICK_US[7].store(tick_t0.elapsed().as_micros() as u32, std::sync::atomic::Ordering::Relaxed);
         if !in_menu {
             self.update_effects(dt);
             self.tick_man_on_fire(dt);
@@ -5111,16 +5162,20 @@ impl<'a> Game<'a> {
             // The companion wheel's reply goes on behind it (`crate::companion_wheel`).
             self.update_wheel_line(dt);
         }
+        TICK_US[8].store(tick_t0.elapsed().as_micros() as u32, std::sync::atomic::Ordering::Relaxed);
         self.rotations.clear();
         // The conversation's own lines go on in real time while it pauses the game;
         // another menu on top of it (a message box) holds it.
         if self.menu.is_none() {
             self.update_dialogue(dt);
+            TICK_US[9].store(tick_t0.elapsed().as_micros() as u32, std::sync::atomic::Ordering::Relaxed);
             if world_logic {
                 self.tick_packages();
             }
+            TICK_US[10].store(tick_t0.elapsed().as_micros() as u32, std::sync::atomic::Ordering::Relaxed);
             self.update_image_modifiers(dt);
         }
+        TICK_US[11].store(tick_t0.elapsed().as_micros() as u32, std::sync::atomic::Ordering::Relaxed);
     }
 
     /// The `Begin MenuMode <code>` blocks of a side menu ([`Game::side_menu`]) in the

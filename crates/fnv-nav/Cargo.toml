@@ -9,6 +9,7 @@ license.workspace = true
 fnv-util = { path = "../fnv-util" }
 fnv-esm = { path = "../fnv-esm" }
 fnv-world = { path = "../fnv-world" }
+fnv-snap = { path = "../fnv-snap" }
 serde.workspace = true
 serde_json.workspace = true
 rayon = "1"

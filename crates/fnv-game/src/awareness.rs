@@ -171,7 +171,7 @@ pub struct Alarm {
 }
 
 /// An entry of an actor's target list.
-#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[derive(fnv_snap::Snap, Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 pub struct Target {
     /// The band and value of the latest measurement.
     pub band: Band,

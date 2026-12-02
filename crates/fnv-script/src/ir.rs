@@ -10,12 +10,12 @@ use serde::{Deserialize, Serialize};
 
 /// A 1-based index into the unit's reference list (`ScriptUnit::refs`), as stored in the
 /// bytecode after `r`, `Z`, `G` and the `0x001C` prefix.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[derive(fnv_snap::Snap, Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[serde(transparent)]
 pub struct RefIndex(pub u16);
 
 /// Type letter of a variable slot as the bytecode spells it.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[derive(fnv_snap::Snap, Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum VarLetter {
     /// `s` (0x73): a variable declared `short`/`int`/`long` (SLSD type Integer).
@@ -41,7 +41,7 @@ impl VarLetter {
 }
 
 /// Where a variable lives.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[derive(fnv_snap::Snap, Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(tag = "slot", rename_all = "snake_case")]
 pub enum VarSlot {
     /// A local of the script instance (`s`/`f` + u16 index); with `VarRef::on`, a local of
@@ -52,7 +52,7 @@ pub enum VarSlot {
 }
 
 /// A variable read or written by a statement or expression.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[derive(fnv_snap::Snap, Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct VarRef {
     /// `r` + u16 before the slot: the variable belongs to the script of that reference
     /// (`Quest.var`, `SomeREF.var`).
@@ -62,7 +62,7 @@ pub struct VarRef {
 }
 
 /// A function call: a statement (opcode ≥ 0x1000) or an `X` token in an expression.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(fnv_snap::Snap, Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Call {
     /// The reference the call runs on (`Ref.Func`): the `0x001C` prefix of a statement,
     /// or `r` + u16 before `X` in an expression.
@@ -76,7 +76,7 @@ pub struct Call {
 }
 
 /// One function or event parameter.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(fnv_snap::Snap, Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "kind", content = "value", rename_all = "snake_case")]
 pub enum Arg {
     /// `n` + i32.
@@ -104,7 +104,7 @@ pub enum Arg {
 }
 
 /// An expression operator, stored as ASCII text in the bytecode.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[derive(fnv_snap::Snap, Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Op {
     Eq,
@@ -173,7 +173,7 @@ impl Op {
 }
 
 /// One postfix token.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(fnv_snap::Snap, Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "t", rename_all = "snake_case")]
 pub enum Token {
     /// A number literal, stored as the ASCII text of the source (`19.50`, `.5`, `3`).
@@ -194,12 +194,12 @@ pub enum Token {
 }
 
 /// A postfix (reverse Polish) token list, evaluated left to right with a stack.
-#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
+#[derive(fnv_snap::Snap, Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
 #[serde(transparent)]
 pub struct Expr(pub Vec<Token>);
 
 /// One branch of an `If` chain: `If`/`ElseIf` condition and its statements.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(fnv_snap::Snap, Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Arm {
     pub cond: Expr,
     pub body: Vec<Stmt>,
@@ -207,7 +207,7 @@ pub struct Arm {
 
 /// A branch marker that has no matching `If` (or an `EndIf` with nothing open). The
 /// compiler accepts these (docs/spec-notes/scripts.md §2.6); they are kept in place.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(fnv_snap::Snap, Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Marker {
     Else,
@@ -215,7 +215,7 @@ pub enum Marker {
     EndIf,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(fnv_snap::Snap, Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "stmt", rename_all = "snake_case")]
 pub enum Stmt {
     Set {
@@ -270,7 +270,7 @@ pub enum Stmt {
 }
 
 /// A `Begin <event> [params]` … `End` block.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(fnv_snap::Snap, Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Block {
     /// Event code (docs/spec-notes/script-functions.md §3.3).
     pub event: u16,
@@ -282,7 +282,7 @@ pub struct Block {
 }
 
 /// A decoded unit.
-#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
+#[derive(fnv_snap::Snap, Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
 pub struct Program {
     /// The unit starts with a `ScriptName` statement (`SCPT` scripts do; result scripts
     /// don't).
@@ -344,7 +344,7 @@ impl Program {
 /// A function in an extended expression: by opcode when the function table gives it one,
 /// else by catalogue name (the extender's functions have no opcodes here,
 /// docs/design/extender-compat.md §5.1).
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(fnv_snap::Snap, Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "by", content = "id", rename_all = "snake_case")]
 pub enum FuncId {
     Opcode(u16),
@@ -353,7 +353,7 @@ pub enum FuncId {
 
 /// A call inside an extended expression. Its arguments are expressions themselves
 /// [documented: Inline Expression; Script Compiler Override].
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(fnv_snap::Snap, Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct XCall {
     /// The calling reference: a reference list entry, or any expression (`a[0].GetAV`).
     #[serde(skip_serializing_if = "Option::is_none", default)]
@@ -363,7 +363,7 @@ pub struct XCall {
 }
 
 /// Operators of the extender's expressions [documented: NVSE Expressions].
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[derive(fnv_snap::Snap, Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum XOp {
     Or,
@@ -389,7 +389,7 @@ pub enum XOp {
     Subscript,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[derive(fnv_snap::Snap, Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum XUnary {
     Neg,
@@ -405,7 +405,7 @@ pub enum XUnary {
 }
 
 /// `:=` and the compound assignments.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[derive(fnv_snap::Snap, Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum XAssign {
     Set,
@@ -420,7 +420,7 @@ pub enum XAssign {
 }
 
 /// The head of a `foreach` loop: the loop variable and what it walks.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(fnv_snap::Snap, Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct XForEach {
     pub var: XExpr,
     pub source: XExpr,
@@ -428,7 +428,7 @@ pub struct XForEach {
 
 /// An extended expression, as a tree (the vanilla postfix [`Expr`] cannot hold strings,
 /// arrays or calls as arguments). docs/spec-notes/ext-syntax.md.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(fnv_snap::Snap, Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "x", rename_all = "snake_case")]
 pub enum XExpr {
     /// A number, with its text as written.

@@ -691,7 +691,21 @@ impl<'a> Game<'a> {
         }
         let now = self.time;
         let mut next = now + interval;
-        for a in self.package_actors() {
+        // Gathered again when the loaded cells change and every 120 frames (four seconds):
+        // gathering walks every actor that ever chose a package, ~10 ms on a Vita.
+        let list = match self.package_actor_cache.take() {
+            Some((at, cells, set)) if cells == self.loaded_cells && self.frame.saturating_sub(at) < 120 => (at, cells, set),
+            _ => (self.frame, self.loaded_cells.clone(), self.package_actors()),
+        };
+        for &a in &list.2 {
+            // Not its turn yet: nothing to do but keep its time (the scan runs four times a
+            // second over every actor the choice covers, nearly all of them waiting; New
+            // Vitas's device log 2026-12-01: 1922 of them, ~40 ms a scan on the Vita).
+            // Its outfit and weapon mods were seen to at its first sight.
+            if let Some(due) = self.extra.get(&a).and_then(|e| e.package_due).filter(|d| now < *d) {
+                next = next.min(due);
+                continue;
+            }
             if !self.present(a) || self.extra.get(&a).is_some_and(|e| e.dead) || self.ai_off(a) {
                 continue;
             }
@@ -721,6 +735,7 @@ impl<'a> Game<'a> {
             self.extra.entry(a).or_default().package_due = Some(due);
             next = next.min(due);
         }
+        self.package_actor_cache = Some(list);
         self.package_scan_due = next.max(now + SCAN_STEP);
     }
 }

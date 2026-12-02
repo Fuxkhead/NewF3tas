@@ -52,7 +52,7 @@ pub const REST_ANGLE: f32 = 0.05 * PI / 180.0;
 pub const REST_SPEED: f32 = 0.5 * PI / 180.0;
 
 /// Whom an actor may look at. The player sorts first: it wins a tie.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[derive(fnv_snap::Snap, Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum Target {
     /// The player character (its eyes).
     Player,

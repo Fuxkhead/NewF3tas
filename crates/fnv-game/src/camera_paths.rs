@@ -35,7 +35,7 @@ use std::collections::{HashMap, HashSet};
 /// What starts a shot (CAMS DATA "Action") [documented: xEdit; GECK wiki CameraShot
 /// "Camera Action": when the command starts, when the projectile starts to fly, or when
 /// the target takes the hit].
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(fnv_snap::Snap, Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ShotAction {
     Shoot,
     Fly,
@@ -45,7 +45,7 @@ pub enum ShotAction {
 
 /// Who a shot's camera is held by or looks at (CAMS DATA "Location", "Target")
 /// [documented: xEdit].
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(fnv_snap::Snap, Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ShotActor {
     Attacker,
     Projectile,
@@ -61,7 +61,7 @@ pub const NO_TRACER: u32 = 0x10;
 pub const START_AT_TIME_ZERO: u32 = 0x20;
 
 /// One camera shot (CAMS).
-#[derive(Debug, Clone, PartialEq)]
+#[derive(fnv_snap::Snap, Debug, Clone, PartialEq)]
 pub struct CameraShotDef {
     /// The model, as the record names it (under `meshes\`); none for a first-person shot.
     pub model: Option<String>,
@@ -128,7 +128,7 @@ impl CameraShotDef {
 }
 
 /// One camera path (CPTH).
-#[derive(Debug, Clone, Default, PartialEq)]
+#[derive(fnv_snap::Snap, Debug, Clone, Default, PartialEq)]
 pub struct CameraPathDef {
     pub parent: Option<FormId>,
     pub previous: Option<FormId>,
