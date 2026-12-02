@@ -20,7 +20,11 @@ pub(crate) fn write_ini(path: &Path, edit: impl FnOnce(String) -> String) -> Res
     if let Some(dir) = path.parent() {
         std::fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
     }
-    fnv_install::write_whole(path, edit(now).as_bytes()).map_err(|e| e.to_string())
+    // A new INI is one the game has not started with yet (fnv_install::FIRST_START_KEY, #3909).
+    let new = now.trim().is_empty();
+    let text = edit(now);
+    let text = if new { fnv_install::with_first_start(&text) } else { text };
+    fnv_install::write_whole(path, text.as_bytes()).map_err(|e| e.to_string())
 }
 
 #[cfg(windows)]
@@ -69,9 +73,15 @@ pub fn find_game(configured: Option<&Path>) -> Option<PathBuf> {
 }
 
 /// Start `exe` with `start`'s arguments, in its own folder (it finds `schemas/` beside itself).
-pub fn spawn(exe: &Path, start: &Start) -> std::io::Result<Child> {
+/// `mod_layers` are the enabled mod folders, lowest priority first. The game does not
+/// read `mod-order.txt`; these arguments are that list.
+pub fn spawn(exe: &Path, start: &Start, mod_layers: &[PathBuf]) -> std::io::Result<Child> {
     let mut c = Command::new(exe);
     c.args(start.args());
+    for layer in mod_layers {
+        c.arg("--mod-layer");
+        c.arg(layer);
+    }
     if let Some(dir) = exe.parent() {
         c.current_dir(dir);
     }

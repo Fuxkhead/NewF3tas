@@ -35,6 +35,7 @@ use std::sync::Arc;
 
 pub use fnv_world::alt_textures::AltTexture;
 mod attachment;
+pub mod geometry;
 pub use attachment::ModelObject;
 
 #[derive(Debug, Clone)]
@@ -70,6 +71,9 @@ pub struct PreparedShape {
     /// The diffuse texture the shape names when it could not be loaded (as the NIF names
     /// it), so its material has no base texture: nvforever's distant LOD logs it (#3096).
     pub missing_diffuse: Option<String>,
+    /// The number of its block in the file, the same in every variant of the model
+    /// ([`geometry`]).
+    pub block: u32,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -338,6 +342,8 @@ pub struct RigShape {
     pub animated: bool,
     /// [design, #2685] Manager morphs bound by sequence name, sampled per instance.
     pub morph: Option<Arc<crate::morph::SequenceMorph>>,
+    /// As [`PreparedShape::block`].
+    pub block: u32,
 }
 
 impl RigShape {
@@ -639,7 +645,7 @@ fn material_tracks_of_own(file: &NifFile, dec: &Decoded, inactive: bool) -> Vec<
                 }
             }
             // On the shape's shader property, not its material.
-            "BSRefractionStrengthController" if file.blocks.get(prop as usize).is_some_and(|p| p.type_name == "BSShaderPPLightingProperty") => MaterialTarget::Refraction,
+            "BSRefractionStrengthController" if dec.is_a(prop as usize, "BSShaderPPLightingProperty") => MaterialTarget::Refraction,
             "BSRefractionStrengthController" => continue,
             _ if !file.blocks.get(prop as usize).is_some_and(|p| p.type_name == "NiMaterialProperty") => continue,
             "NiAlphaController" => MaterialTarget::Alpha,
@@ -1971,7 +1977,7 @@ fn prepare_unguarded(sink: &mut impl ModelSink, path: &str, keep_cpu: bool, firs
                 let animated = animated_shapes.contains(&shape_name);
                 let (e, m) = props.emissive_parts();
                 let look = (shape_name.clone(), e, m, props.alpha_part());
-                r.shapes.push(RigShape { node, mesh, material: material.clone(), skin, look, refraction: props.refraction_part(), animated, morph: managed_morph });
+                r.shapes.push(RigShape { node, mesh, material: material.clone(), skin, look, refraction: props.refraction_part(), animated, morph: managed_morph, block: o.block as u32 });
             }
         }
         // A shape only a visibility track shows is the rig's alone.
@@ -1995,6 +2001,7 @@ fn prepare_unguarded(sink: &mut impl ModelSink, path: &str, keep_cpu: bool, firs
                 crate::material_anim::Look::stored(e, m, props.alpha_part())
             },
             missing_diffuse,
+            block: o.block as u32,
         });
         out.triangles += tris;
     }
@@ -2122,6 +2129,7 @@ mod tests {
             external_emittance: false,
             look: crate::material_anim::Look::stored([0.0; 3], 1.0, 1.0),
             missing_diffuse: None,
+            block: 0,
         };
         let mut cache = ModelCache::default();
         cache.map.insert("a.nif".into(), Some(Arc::new(PreparedModel { shapes: vec![shape.clone()], ..default() })));
@@ -2307,17 +2315,18 @@ mod bc5_model_tests {
         let off_grid = deferred.resolve("walls/oddbc4.dds");
         let expected = deferred.pbr_set(&aligned).expect("aligned unsigned BC4 is valid on the CPU path");
         assert!(deferred.pbr_set(&off_grid).is_none(), "off-grid unsigned BC4 is refused");
-        assert_eq!(cache.take_workers(&mut images, 1.0), 2);
+        // The loose off-grid file is refused by its header before it is decoded (#5132), so
+        // only the aligned one reaches a worker.
+        assert_eq!(cache.take_workers(&mut images, 1.0), 1);
 
         let snapshot = cache.snapshot(&images);
-        for path in [r"textures\pbr\walls\stone_p.dds", r"textures\pbr\walls\oddbc4_p.dds"] {
-            let (_, format, _) = &snapshot[&(path.to_string(), TextureUsage::Linear)];
-            assert_eq!(*format, TextureFormat::R8Unorm, "both files take the CPU fallback");
-        }
+        let (_, format, _) = &snapshot[&(r"textures\pbr\walls\stone_p.dds".to_string(), TextureUsage::Linear)];
+        assert_eq!(*format, TextureFormat::R8Unorm, "the aligned file takes the CPU fallback");
+        assert!(!snapshot.contains_key(&(r"textures\pbr\walls\oddbc4_p.dds".to_string(), TextureUsage::Linear)), "the refused file was never decoded");
         deferred.cached = Arc::new(snapshot);
 
         // Retire the published worker entries, leaving only the snapshot and the shared
-        // source metadata. The decoded format alone cannot distinguish the two files.
+        // source metadata: the aligned set comes back from the snapshot, the refused one stays refused.
         cache.release(&mut Unused::default(), &ImageHints::default(), 32.0, KeepLimits::default());
         assert_eq!(deferred.workers.entries_len(), 0);
         assert_eq!(deferred.pbr_set(&aligned), Some(expected));

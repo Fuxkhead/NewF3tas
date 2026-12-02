@@ -92,13 +92,13 @@
 //! Shade light: a shape can take the sun's shadows from another light's shadow map
 //! instead of the sun's own ([`NifSurface::shade_light`]). That light is a second
 //! directional light with shadows, pointing as the sun does, so its shadow map holds the
-//! sun's shadows of the things on its own render layers. It carries a small share of the
-//! sun's light (any share; the shader reads it from the two lights' colours), which is
-//! what lets the shader tell the sun's part of a fragment's light from the rest using
-//! Bevy's lighting alone (`with_shade_light` in the shader). For the player's
-//! first-person arms, which the unseen body that casts the player's shadow stands in the
-//! middle of [engineering choice, nvforever `player_body.rs`]. Every other shape is lit
-//! by Bevy's lighting alone.
+//! sun's shadows of the things on its own render layers. `apply_shade_light` in the shader
+//! computes the wanted shadow (`min(shade, shadow_past_body)`) and passes it into vendored
+//! `bevy_pbr`'s `apply_pbr_lighting` (under `@if(SHADE_LIGHT)`), which substitutes it on
+//! the sun directly before sun visibility and zeroes the auxiliary shade light in a single
+//! lighting pass. For the player's first-person arms, which the unseen body that casts the
+//! player's shadow stands in the middle of [engineering choice, nvforever `player_body.rs`].
+//! Every other shape is lit by Bevy's lighting alone.
 //!
 //! FaceGen tint: an NPC's face and skin shapes carry the `.egt` colour offset of its
 //! texture coefficients ([`NifSurface::facegen_offset`], made by nvforever `facegen.rs`)
@@ -406,6 +406,23 @@ pub const AMBIENT_OCCLUSION_DEF: &str = "NVF_AMBIENT_OCCLUSION";
 /// shifted ones the base colour is read at.
 pub const PARALLAX_MASK_DEF: &str = "NVF_PBR_PARALLAX_MASK";
 
+/// The shader def by which an authored material's metallic acts in the main pass where the
+/// view has a cube and is held at 0 where it has none, and its base colour takes the metal
+/// gain (nif_material.wesl `nvf_view_has_cube`, `nvf_metal_base`; docs/spec-notes/
+/// pbr-materials.md "Metal base colour"). The reflections' opt-in
+/// (`reflection_cube::REFLECT_DEF`) brings the same; this def is for Physical lighting with
+/// reflections off, where authored materials are metallic too (authored.rs
+/// `authored_metallic`) and the view's cube is the sky's image-based light, while the
+/// reflection weight on legacy materials stays the opt-in's alone, so the sky's light keeps
+/// reaching them [design, #5131].
+pub const METAL_DEF: &str = "NVF_PBR_METAL";
+
+/// The main pass's metal def ([`METAL_DEF`]): with reflections on (`reflect`, the run's
+/// `reflection_cube::enabled`) or Physical lighting (`physical`).
+fn metal_defs(reflect: bool, physical: bool) -> &'static [&'static str] {
+    if reflect || physical { &[METAL_DEF] } else { &[] }
+}
+
 /// A pipeline that must not take the ambient occlusion although bevy_pbr's rule gives it the
 /// def: its surface is not the one the depth prepass holds (water, a refracting shape), so
 /// the texels under it are another surface's (the bed's, the wall's behind), or a material
@@ -437,6 +454,65 @@ pub fn ambient_occlusion_opt_in(descriptor: &mut RenderPipelineDescriptor, mesh_
     if !descriptor.vertex.shader_defs.contains(&def) {
         descriptor.vertex.shader_defs.push(def);
     }
+}
+
+/// Whether a main-pass pipeline draws skin whose diffuse light the screen-space scattering
+/// blurs ([`crate::authored::SKIN_SPLIT_DEF`]; nvforever sss/screen.rs). The skin's mark goes
+/// in the picture's alpha, so only where nothing else reads that alpha in the draw: an
+/// opaque skin shape (no blending, no alpha to coverage) of a perspective view with a depth
+/// prepass, one sample and tone mapping after the main pass (the views that pass runs on;
+/// a multisampled view's samples cannot be read back, sss/screen.rs) and the skin's colour
+/// buffer bound (bevy_pbr `NvfSkinAlbedoBindings`, binding 51, which the split's fragments
+/// write; sss.wesl `nvf_skin_post_scatter`), not the first-person arms (their
+/// `SHADE_LIGHT` takes the light apart) nor an eye, and not under an input view
+/// (`NVF_PBR_VIEW`), whose colour is no light.
+fn skin_split_applies(enabled: bool, descriptor: &RenderPipelineDescriptor, mesh_key: MeshPipelineKey, key: &NifSurfaceKey, no_view_defs: bool) -> bool {
+    let main_pass = !descriptor.vertex.shader_defs.contains(&ShaderDefVal::from("PREPASS_PIPELINE"));
+    let opaque = descriptor.fragment.as_ref().is_some_and(|f| f.targets.first().is_some_and(|t| t.as_ref().is_some_and(|t| t.blend.is_none())));
+    enabled
+        && main_pass
+        && opaque
+        && no_view_defs
+        && key.skin
+        && !key.eye
+        && !key.shade_light
+        && !key.first_person
+        && !key.refract
+        && !descriptor.multisample.alpha_to_coverage_enabled
+        && descriptor.multisample.count <= 1
+        && mesh_key.contains(MeshPipelineKey::DEPTH_PREPASS)
+        && mesh_key.contains(MeshPipelineKey::NVF_SKIN_ALBEDO)
+        && !mesh_key.contains(MeshPipelineKey::TONEMAP_IN_SHADER)
+        && (mesh_key & MeshPipelineKey::VIEW_PROJECTION_RESERVED_BITS) == MeshPipelineKey::VIEW_PROJECTION_PERSPECTIVE
+}
+
+fn push_shader_def_once(defs: &mut Vec<ShaderDefVal>, def: &ShaderDefVal) {
+    if !defs.contains(def) {
+        defs.push(def.clone());
+    }
+}
+
+fn push_canopy_def(descriptor: &mut RenderPipelineDescriptor, name: &'static str) {
+    let def = ShaderDefVal::from(name);
+    if !descriptor.vertex.shader_defs.contains(&def) {
+        descriptor.vertex.shader_defs.push(def.clone());
+    }
+    if let Some(fragment) = descriptor.fragment.as_mut() {
+        if !fragment.shader_defs.contains(&def) {
+            fragment.shader_defs.push(def);
+        }
+    }
+}
+
+/// Canopy shading (part 3b of #3828's split, graphics-enhanced.md §3.25) on the game's own
+/// foliage materials (grass, SpeedTree leaf cards and billboards) outside prepass pipelines:
+/// `NVF_CANOPY` and `NVF_PHYSICAL_PBR`, under Physical lighting only.
+pub fn enable_foliage_canopy(descriptor: &mut RenderPipelineDescriptor) {
+    if descriptor.vertex.shader_defs.contains(&ShaderDefVal::from("PREPASS_PIPELINE")) || !crate::authored::physical_pbr() {
+        return;
+    }
+    push_canopy_def(descriptor, "NVF_CANOPY");
+    push_canopy_def(descriptor, "NVF_PHYSICAL_PBR");
 }
 
 /// The shader def under which the lighting takes the bounce light of a probe volume
@@ -487,14 +563,17 @@ pub(crate) fn rtgi_volume_opt_out(descriptor: &mut RenderPipelineDescriptor) {
 /// batch. Without bindless the values are a uniform at binding 50 and the textures at 51
 /// to 56, Bevy's numbering for extensions.
 ///
-/// A slab holds at most 512 resources (Bevy's own limit on desktop is 2,048): a slab is
+/// Outside macOS and iOS, a slab holds at most 512 resources (Bevy's default is 2,048): a slab is
 /// sent to the GPU whole when any material in it changes, and animated or hour-driven
 /// materials change every frame, more of them at night; with the smaller slabs the render
 /// graph took 30-40 % less time and the material writes about half, on two-lap tours with
 /// the owner's settings (docs/design/streaming-hitches.md §3.1) [observed 2026-10-28].
+/// On macOS and iOS, use Bevy's default so the allocator and the base material's
+/// shared binding arrays use the same limit.
 #[derive(Asset, AsBindGroup, Reflect, Debug, Clone)]
 #[data(50, NifSurfaceUniform, binding_array(101))]
-#[bindless(limit(512), index_table(range(50..57), binding(100)))]
+#[cfg_attr(any(target_os = "macos", target_os = "ios"), bindless(index_table(range(50..57), binding(100))))]
+#[cfg_attr(not(any(target_os = "macos", target_os = "ios")), bindless(limit(512), index_table(range(50..57), binding(100))))]
 #[bind_group_data(NifSurfaceKey)]
 pub struct NifSurface {
     /// Start angle, stop angle (cosines), start opacity, stop opacity; constant opacity 1
@@ -642,6 +721,26 @@ pub struct NifSurface {
     /// The environment mask (texture-set slot 5); `None` when the set has none.
     #[texture(56)]
     pub env_mask: Option<Handle<Image>>,
+    /// The shape uses the game's skin shader (`SHADER_SKIN`). CPU only; enables
+    /// `NVF_SKIN_SSS` when `NVF_SSS=1`.
+    pub skin: bool,
+    /// The shape is placed NIF foliage (`nif_spawn::is_foliage_shape`). CPU only;
+    /// enables `NVF_FOLIAGE_SSS` when `NVF_SSS=1` and foliage shadow thickening.
+    pub foliage: bool,
+    /// The shape is an eye (`nif_spawn::is_eye_shape`). CPU only; enables `NVF_EYE` (iris
+    /// depth and limbal ring, nif_material.wesl) when `NVF_SSS=1`.
+    pub eye: bool,
+    /// The shape uses the hair shader (BSShaderFlags bit 18: hair, beards, brows). CPU
+    /// only; enables `NVF_HAIR` (the strand BSDF, nvforever sss.wesl) when `NVF_SSS=1`
+    /// with physical PBR.
+    pub hair: bool,
+    /// Un-authored vanilla outfit material class (`nif_spawn::classify_outfit_shape`: 0 none,
+    /// 1 leather, 2 cloth, 3 metal), packed into `NifSurfaceUniform.terrain.z` and enabling
+    /// `NVF_OUTFIT` under physical PBR.
+    pub outfit_kind: f32,
+    /// True for body/hand skin shapes (`nif_spawn::is_body_skin_shape`), packed into
+    /// `NifSurfaceUniform.terrain.w` so body skin keeps anatomical muscle relief and grain.
+    pub skin_body: bool,
 }
 
 /// What a blended shape's solid core ([`NifSurface::solid_core`]) is made from: its base
@@ -676,7 +775,8 @@ pub struct NifSurfaceUniform {
     pub pipboy_b: Vec4,
     /// x [`NifSurface::terrain_repeat`] (0 when it cannot place anti-tiled reads); y
     /// [`NifSurface::metal_gain`] (#2981; read only by the opted-in main pass of a view with
-    /// a reflection cube, on authored materials); z, w unused.
+    /// a reflection cube, on authored materials); z [`NifSurface::outfit_kind`]; w
+    /// [`NifSurface::skin_body`] (1 body skin, 0 head/other).
     pub terrain: Vec4,
     /// [`NifSurface::env`], [`NifSurface::env_how`].
     pub env: Vec4,
@@ -692,7 +792,7 @@ pub const REFRACTION_SCREEN: f32 = 0.1;
 
 impl From<&NifSurface> for NifSurfaceUniform {
     fn from(s: &NifSurface) -> Self {
-        NifSurfaceUniform { falloff: s.falloff, alpha_cut: s.alpha_cut, add_whole: s.add_whole, refraction: s.refraction * REFRACTION_SCREEN, fire_period: s.fire_period, emissive_rule: s.emissive_rule, holes: s.holes, holes_edge: s.holes_edge, soft: s.soft, pipboy_a: s.pipboy_a, pipboy_b: s.pipboy_b, terrain: Vec4::new(if crate::terrain_sampling::repeat_valid(s.terrain_repeat) { s.terrain_repeat } else { 0.0 }, s.metal_gain, 0.0, 0.0), env: s.env, env_how: s.env_how }
+        NifSurfaceUniform { falloff: s.falloff, alpha_cut: s.alpha_cut, add_whole: s.add_whole, refraction: s.refraction * REFRACTION_SCREEN, fire_period: s.fire_period, emissive_rule: s.emissive_rule, holes: s.holes, holes_edge: s.holes_edge, soft: s.soft, pipboy_a: s.pipboy_a, pipboy_b: s.pipboy_b, terrain: Vec4::new(if crate::terrain_sampling::repeat_valid(s.terrain_repeat) { s.terrain_repeat } else { 0.0 }, s.metal_gain, s.outfit_kind, if s.skin_body { 1.0 } else { 0.0 }), env: s.env, env_how: s.env_how }
     }
 }
 
@@ -771,6 +871,12 @@ impl Default for NifSurface {
             env_how: Vec4::ZERO,
             env_cube: None,
             env_mask: None,
+            skin: false,
+            foliage: false,
+            eye: false,
+            hair: false,
+            outfit_kind: 0.0,
+            skin_body: false,
         }
     }
 }
@@ -794,6 +900,16 @@ pub struct NifSurfaceKey {
     /// the surface the depth prepass holds and take the ambient occlusion
     /// ([`ambient_occlusion_opt_in`]).
     pub terrain_layer: bool,
+    /// Skin surface (`NifSurface::skin` or `facegen_offset`).
+    pub skin: bool,
+    /// Foliage surface (`NifSurface::foliage`).
+    pub foliage: bool,
+    /// Eye surface (`NifSurface::eye`).
+    pub eye: bool,
+    /// Hair-shader surface (`NifSurface::hair`).
+    pub hair: bool,
+    /// Un-authored outfit material (`NifSurface::outfit_kind > 0.5`).
+    pub outfit: bool,
     /// The shape fades where it meets the surface behind it ([`NifSurface::soft`] x above 0):
     /// `specialize` adds `NVF_SOFT_FADE` to its main pass, the only pipelines that read the
     /// prepass depth for it (#2868: every other opaque and cut-out pixel paid for the read).
@@ -824,6 +940,11 @@ impl NifSurfaceKey {
             pipboy_screen: surface.pipboy_screen,
             anti_tiling: surface.anti_tiling && crate::terrain_sampling::repeat_valid(surface.terrain_repeat),
             terrain_layer: crate::terrain_sampling::repeat_valid(surface.terrain_repeat),
+            skin: surface.skin || surface.facegen_offset.is_some(),
+            foliage: surface.foliage,
+            eye: surface.eye,
+            hair: surface.hair,
+            outfit: surface.outfit_kind > 0.5,
             soft: surface.soft.x > 0.0,
             hdr,
         }
@@ -941,13 +1062,49 @@ impl MaterialExtension for NifSurface {
         let metallic_def: &[&str] = if crate::authored::metallic_debug() && !reflect { &["NVF_PBR_METALLIC"] } else { &[] };
         let mask_def: &[&str] = if crate::authored::parallax_mask() { &[PARALLAX_MASK_DEF] } else { &[] };
         let reflect_def: &[&str] = if reflect { &[crate::reflection_cube::REFLECT_DEF] } else { &[] };
+        // The metallic hold and the metal base lift, also under Physical lighting with
+        // reflections off (METAL_DEF).
+        let metal_def = metal_defs(reflect, crate::authored::physical_pbr());
         // Physical lighting (graphics-enhanced.md §3.25): the shade-light mix, the hot light,
         // the ambient highlight and the environment map's weight take their physical forms.
         let physical_def: &[&str] = if crate::authored::physical_pbr() { &["NVF_PHYSICAL_PBR"] } else { &[] };
+        // Subsurface scattering (part 6 of #3828's split, graphics-enhanced.md §3.26): an eye
+        // before skin (an eye may carry a FaceGen offset, which keys it as skin); hair's strand
+        // shading only under Physical lighting too.
+        let sss_def: &[&str] = if crate::authored::sss_enabled() {
+            if key.bind_group_data.eye {
+                &["NVF_EYE"]
+            } else if key.bind_group_data.skin {
+                &["NVF_SKIN_SSS"]
+            } else if key.bind_group_data.hair && crate::authored::physical_pbr() {
+                &["NVF_HAIR"]
+            } else {
+                &[]
+            }
+        } else {
+            &[]
+        };
+        // Outfits and armour without an authored set, by material class, under Physical lighting.
+        let outfit_def: &[&str] = if crate::authored::physical_pbr()
+            && key.bind_group_data.outfit
+            && !key.bind_group_data.eye
+            && !key.bind_group_data.skin
+            && !key.bind_group_data.foliage
+            && !key.bind_group_data.hair
+        {
+            &["NVF_OUTFIT"]
+        } else {
+            &[]
+        };
         let view_defs = crate::authored::view().shader_defs();
-        if !(view_defs.is_empty() && metallic_def.is_empty() && mask_def.is_empty() && reflect_def.is_empty() && physical_def.is_empty()) && !descriptor.vertex.shader_defs.contains(&ShaderDefVal::from("PREPASS_PIPELINE")) {
+        if !(view_defs.is_empty() && metallic_def.is_empty() && mask_def.is_empty() && reflect_def.is_empty() && metal_def.is_empty() && physical_def.is_empty() && sss_def.is_empty() && outfit_def.is_empty()) && !descriptor.vertex.shader_defs.contains(&ShaderDefVal::from("PREPASS_PIPELINE")) {
             if let Some(fragment) = descriptor.fragment.as_mut() {
-                fragment.shader_defs.extend(view_defs.iter().chain(metallic_def).chain(mask_def).chain(reflect_def).chain(physical_def).map(|d| ShaderDefVal::from(*d)));
+                fragment.shader_defs.extend(view_defs.iter().chain(metallic_def).chain(mask_def).chain(reflect_def).chain(metal_def).chain(physical_def).chain(sss_def).chain(outfit_def).map(|d| ShaderDefVal::from(*d)));
+            }
+        }
+        if skin_split_applies(crate::authored::screen_sss_enabled(), descriptor, key.mesh_key, &key.bind_group_data, view_defs.is_empty()) {
+            if let Some(fragment) = descriptor.fragment.as_mut() {
+                push_shader_def_once(&mut fragment.shader_defs, &ShaderDefVal::from(crate::authored::SKIN_SPLIT_DEF));
             }
         }
         // StandardMaterial has set the rasteriser's bias from the material's depth bias.
@@ -1047,6 +1204,40 @@ pub struct MaterialOverride {
 /// worn. A replacement handle already belongs to the next plain material owner.
 pub fn plain_material<'a>(current: &'a Handle<NifMaterial>, drawing: Option<&'a MaterialOverride>) -> &'a Handle<NifMaterial> {
     drawing.filter(|d| d.copy == *current).map_or(current, |d| &d.source)
+}
+
+/// On a mesh wearing an effect shader's holed copy of its material (nvforever
+/// `effect_shaders.rs`, "Holes"): the material the copy was made from, and the copy. The copy
+/// lives only while the play does (its holes animate, its height map is off) and `source` is
+/// given back at the end; a swap, a script's material edit or a projected screen that changes
+/// the mesh's own material meanwhile reads and replaces `source` ([`unholed`]), never the
+/// copy, and the play then copies the new material [design, #5134]. Not a
+/// [`MaterialOverride`]: a holed mesh is not cloaked.
+#[derive(Component, Debug, Clone)]
+pub struct HoledCopy {
+    pub source: Handle<NifMaterial>,
+    pub copy: Handle<NifMaterial>,
+}
+
+/// [design, #5134] The material beneath an effect shader's holed copy: `resolved` (a mesh's
+/// plain or persistent material), or, when it is `holed`'s copy, the material it was made from.
+pub fn unholed<'a>(resolved: &'a Handle<NifMaterial>, holed: Option<&'a HoledCopy>) -> &'a Handle<NifMaterial> {
+    holed.filter(|h| h.copy == *resolved).map_or(resolved, |h| &h.source)
+}
+
+/// On a screen an extra camera projects onto (nvforever `extra_camera.rs`): the material the
+/// unlit projected copy was made from, and the copy. A swap or a script's material edit
+/// meanwhile replaces `source` ([`unprojected`]), and the camera projects the new one; the
+/// screen gets `source` back when the camera lets go [design, #5134].
+#[derive(Component, Debug, Clone)]
+pub struct ProjectedCopy {
+    pub source: Handle<NifMaterial>,
+    pub copy: Handle<NifMaterial>,
+}
+
+/// [design, #5134] The material beneath an extra camera's projected copy, as [`unholed`].
+pub fn unprojected<'a>(resolved: &'a Handle<NifMaterial>, projected: Option<&'a ProjectedCopy>) -> &'a Handle<NifMaterial> {
+    projected.filter(|p| p.copy == *resolved).map_or(resolved, |p| &p.source)
 }
 
 /// A NIF material from its StandardMaterial part.
@@ -1237,6 +1428,7 @@ impl Plugin for NifMaterialPlugin {
         // where nothing did, as in the viewer).
         crate::authored::view();
         crate::authored::metallic_debug();
+        crate::authored::sss_enabled();
         crate::authored::parallax_layers();
         crate::authored::parallax_method();
         crate::authored::parallax_mask();
@@ -1464,6 +1656,11 @@ mod tests {
     #[test]
     fn ordinary_surface_gpu_interface_matches_main() {
         use bevy::render::render_resource::BindlessResourceType as R;
+        let slab_limit = NifMaterial::bindless_slot_count().unwrap().resolve();
+        #[cfg(any(target_os = "macos", target_os = "ios"))]
+        assert_eq!(slab_limit, StandardMaterial::bindless_slot_count().unwrap().resolve());
+        #[cfg(not(any(target_os = "macos", target_os = "ios")))]
+        assert_eq!(slab_limit, 512);
         assert_eq!(NifSurfaceUniform::min_size().get(), 176);
         assert_eq!(NifSurfaceUniform::from(&NifSurface::default()).size().get(), 176);
         let descriptor = NifSurface::bindless_descriptor().unwrap();
@@ -1543,6 +1740,36 @@ mod tests {
         assert_eq!(opted(&prepass, &key, bound), prepass);
         prepass.fragment = main.fragment.clone();
         assert_eq!(opted(&prepass, &key, bound), prepass);
+    }
+
+    #[test]
+    fn only_opaque_single_sampled_world_skin_takes_the_skin_split() {
+        use bevy::render::render_resource::BlendState;
+        let skin = NifSurfaceKey { decal: false, refract: false, hard_edges: false, shade_light: false, facegen: true, depth_write: false, first_person: false, add_linear: false, pipboy_screen: false, anti_tiling: false, terrain_layer: false, skin: true, foliage: false, eye: false, hair: false, outfit: false, soft: false, hdr: false };
+        let view = MeshPipelineKey::DEPTH_PREPASS | MeshPipelineKey::NVF_SKIN_ALBEDO | MeshPipelineKey::VIEW_PROJECTION_PERSPECTIVE;
+        let main = main_pipeline(1, None);
+        assert!(skin_split_applies(true, &main, view, &skin, true), "a face in the world view");
+        assert!(!skin_split_applies(false, &main, view, &skin, true), "the switch off");
+        assert!(!skin_split_applies(true, &main_pipeline(4, None), view, &skin, true), "multisampled");
+        assert!(!skin_split_applies(true, &main_pipeline(1, Some(BlendState::ALPHA_BLENDING)), view, &skin, true), "blended");
+        let mut coverage = main_pipeline(1, None);
+        coverage.multisample.alpha_to_coverage_enabled = true;
+        assert!(!skin_split_applies(true, &coverage, view, &skin, true), "alpha to coverage");
+        assert!(!skin_split_applies(true, &prepass_pipeline(1), view, &skin, true), "a prepass");
+        assert!(!skin_split_applies(true, &main, MeshPipelineKey::VIEW_PROJECTION_PERSPECTIVE | MeshPipelineKey::NVF_SKIN_ALBEDO, &skin, true), "no depth prepass");
+        assert!(!skin_split_applies(true, &main, view - MeshPipelineKey::NVF_SKIN_ALBEDO, &skin, true), "no skin colour buffer");
+        assert!(!skin_split_applies(true, &main, view | MeshPipelineKey::TONEMAP_IN_SHADER, &skin, true), "tone mapped in the shader");
+        assert!(!skin_split_applies(true, &main, MeshPipelineKey::DEPTH_PREPASS | MeshPipelineKey::NVF_SKIN_ALBEDO | MeshPipelineKey::VIEW_PROJECTION_ORTHOGRAPHIC, &skin, true), "orthographic");
+        assert!(!skin_split_applies(true, &main, view, &skin, false), "an input view");
+        for (what, key) in [
+            ("not skin", NifSurfaceKey { skin: false, facegen: false, ..skin }),
+            ("an eye", NifSurfaceKey { eye: true, ..skin }),
+            ("the arms", NifSurfaceKey { shade_light: true, ..skin }),
+            ("first person", NifSurfaceKey { first_person: true, ..skin }),
+            ("refracting", NifSurfaceKey { refract: true, ..skin }),
+        ] {
+            assert!(!skin_split_applies(true, &main, view, &key, true), "{what}");
+        }
     }
 
     #[test]
@@ -1773,7 +2000,7 @@ mod tests {
         // Only the switches in `NifSurfaceKey` select the pipeline; the falloff and the
         // alpha cut are uniforms.
         let mut surface = NifSurface::default();
-        assert_eq!(NifSurfaceKey::from(&surface), NifSurfaceKey { decal: false, refract: false, hard_edges: false, shade_light: false, facegen: false, depth_write: false, first_person: false, add_linear: false, pipboy_screen: false, anti_tiling: false, terrain_layer: false, soft: false, hdr: false });
+        assert_eq!(NifSurfaceKey::from(&surface), NifSurfaceKey { decal: false, refract: false, hard_edges: false, shade_light: false, facegen: false, depth_write: false, first_person: false, add_linear: false, pipboy_screen: false, anti_tiling: false, terrain_layer: false, skin: false, foliage: false, eye: false, hair: false, outfit: false, soft: false, hdr: false });
         assert_eq!(surface.alpha_cut, 0.0);
         assert_eq!(surface.emissive_rule, Vec4::ZERO);
         assert_eq!(NifSurfaceUniform::from(&surface).emissive_rule, Vec4::ZERO);
@@ -1783,41 +2010,52 @@ mod tests {
         assert_eq!(NifSurfaceUniform::from(&surface).emissive_rule, surface.emissive_rule);
         assert_eq!(NifSurfaceKey::from(&surface), NifSurfaceKey::from(&NifSurface::default()));
         surface.decal = true;
-        assert_eq!(NifSurfaceKey::from(&surface), NifSurfaceKey { decal: true, refract: false, hard_edges: false, shade_light: false, facegen: false, depth_write: false, first_person: false, add_linear: false, pipboy_screen: false, anti_tiling: false, terrain_layer: false, soft: false, hdr: false });
+        assert_eq!(NifSurfaceKey::from(&surface), NifSurfaceKey { decal: true, refract: false, hard_edges: false, shade_light: false, facegen: false, depth_write: false, first_person: false, add_linear: false, pipboy_screen: false, anti_tiling: false, terrain_layer: false, skin: false, foliage: false, eye: false, hair: false, outfit: false, soft: false, hdr: false });
         surface.hard_edges = true;
-        assert_eq!(NifSurfaceKey::from(&surface), NifSurfaceKey { decal: true, refract: false, hard_edges: true, shade_light: false, facegen: false, depth_write: false, first_person: false, add_linear: false, pipboy_screen: false, anti_tiling: false, terrain_layer: false, soft: false, hdr: false });
+        assert_eq!(NifSurfaceKey::from(&surface), NifSurfaceKey { decal: true, refract: false, hard_edges: true, shade_light: false, facegen: false, depth_write: false, first_person: false, add_linear: false, pipboy_screen: false, anti_tiling: false, terrain_layer: false, skin: false, foliage: false, eye: false, hair: false, outfit: false, soft: false, hdr: false });
         surface.shade_light = true;
-        assert_eq!(NifSurfaceKey::from(&surface), NifSurfaceKey { decal: true, refract: false, hard_edges: true, shade_light: true, facegen: false, depth_write: false, first_person: false, add_linear: false, pipboy_screen: false, anti_tiling: false, terrain_layer: false, soft: false, hdr: false });
+        assert_eq!(NifSurfaceKey::from(&surface), NifSurfaceKey { decal: true, refract: false, hard_edges: true, shade_light: true, facegen: false, depth_write: false, first_person: false, add_linear: false, pipboy_screen: false, anti_tiling: false, terrain_layer: false, skin: false, foliage: false, eye: false, hair: false, outfit: false, soft: false, hdr: false });
         // The refraction strength is a uniform; whether the shape refracts is the pipeline's.
         surface.refraction = 0.1;
-        assert_eq!(NifSurfaceKey::from(&surface), NifSurfaceKey { decal: true, refract: false, hard_edges: true, shade_light: true, facegen: false, depth_write: false, first_person: false, add_linear: false, pipboy_screen: false, anti_tiling: false, terrain_layer: false, soft: false, hdr: false });
+        assert_eq!(NifSurfaceKey::from(&surface), NifSurfaceKey { decal: true, refract: false, hard_edges: true, shade_light: true, facegen: false, depth_write: false, first_person: false, add_linear: false, pipboy_screen: false, anti_tiling: false, terrain_layer: false, skin: false, foliage: false, eye: false, hair: false, outfit: false, soft: false, hdr: false });
         surface.refract = true;
-        assert_eq!(NifSurfaceKey::from(&surface), NifSurfaceKey { decal: true, refract: true, hard_edges: true, shade_light: true, facegen: false, depth_write: false, first_person: false, add_linear: false, pipboy_screen: false, anti_tiling: false, terrain_layer: false, soft: false, hdr: false });
-        // A FaceGen offset selects the tinting shader.
+        assert_eq!(NifSurfaceKey::from(&surface), NifSurfaceKey { decal: true, refract: true, hard_edges: true, shade_light: true, facegen: false, depth_write: false, first_person: false, add_linear: false, pipboy_screen: false, anti_tiling: false, terrain_layer: false, skin: false, foliage: false, eye: false, hair: false, outfit: false, soft: false, hdr: false });
+        // A FaceGen offset selects the tinting shader and also enables the skin key bit.
         surface.facegen_offset = Some(Handle::default());
-        assert_eq!(NifSurfaceKey::from(&surface), NifSurfaceKey { decal: true, refract: true, hard_edges: true, shade_light: true, facegen: true, depth_write: false, first_person: false, add_linear: false, pipboy_screen: false, anti_tiling: false, terrain_layer: false, soft: false, hdr: false });
+        assert_eq!(NifSurfaceKey::from(&surface), NifSurfaceKey { decal: true, refract: true, hard_edges: true, shade_light: true, facegen: true, depth_write: false, first_person: false, add_linear: false, pipboy_screen: false, anti_tiling: false, terrain_layer: false, skin: true, foliage: false, eye: false, hair: false, outfit: false, soft: false, hdr: false });
+        assert!(NifSurfaceKey::from(&NifSurface { skin: true, ..default() }).skin);
+        assert!(NifSurfaceKey::from(&NifSurface { foliage: true, ..default() }).foliage);
+        assert!(NifSurfaceKey::from(&NifSurface { eye: true, ..default() }).eye);
+        assert!(NifSurfaceKey::from(&NifSurface { outfit_kind: 1.0, ..default() }).outfit);
+        assert_eq!(NifSurfaceUniform::min_size().get(), 176);
     }
 
     #[test]
-    fn shade_light_relight_takes_off_only_the_directional_shadows() {
-        // The relight in `with_shade_light` must differ from Bevy's lighting in the
-        // directional lights' shadows alone: clearing the receiver bit also dropped the lamps'
-        // shadows and changed the ambient occlusion's factor on lamps, and k multiplied that
-        // into a glow on first-person shapes [observed 2026-11-19].
+    fn shade_light_applies_shadow_override_in_single_lighting_pass() {
+        // First-person `SHADE_LIGHT` shapes must apply their shade-light / past-body shadow
+        // directly inside a single `apply_pbr_lighting` call rather than extrapolating from
+        // two lighting passes (which broke across `GAME_CLIP` channel clamping and amplified
+        // non-linear differences by `1 / ARMS_SHADE_SHARE = 1024`).
         let shader = include_str!("nif_material.wesl").replace("\r\n", "\n");
-        assert!(shader.contains("    unshadowed.flags |= NVF_MESH_FLAGS_NO_DIRECTIONAL_SHADOWS_BIT;\n"));
-        assert!(!shader.contains("unshadowed.flags &= ~MESH_FLAGS_SHADOW_RECEIVER_BIT"));
-        // The vendored bevy_pbr reads the bit in the directional loop only (its shadow-map,
-        // crown-shadow, transmitted-lobe and contact-shadow conditions), never in the point
-        // or spot loops.
+        let apply = shader.find("@if(!PREPASS_PIPELINE && SHADE_LIGHT) pbr_input = apply_shade_light(pbr_input);").expect("apply_shade_light call");
+        let light = shader.find("out.color = apply_pbr_lighting(pbr_input);").expect("single lighting call");
+        assert!(apply < light, "shade-light override must be populated before apply_pbr_lighting");
+        assert_eq!(shader.matches("apply_pbr_lighting(").count(), 1, "nif_material.wesl must call apply_pbr_lighting once");
+        assert!(!shader.contains("with_shade_light"));
+
+        // Vendored bevy_pbr reads the override strictly under `@if(SHADE_LIGHT)` inside the
+        // directional light loop, before the cascade fetch and sun-visibility hook, and
+        // never touches point or spot lights.
         let pbr = include_str!("../../vendor/bevy_pbr/src/render/pbr_functions.wesl").replace("\r\n", "\n");
         let directional = pbr.find("    // directional lights (direct)\n").expect("directional loop");
         let end = directional + pbr[directional..].find("    // Ambient light (indirect)").expect("after the loop");
-        let at = |s: &str| pbr.match_indices(s).map(|(i, _)| i).collect::<Vec<_>>();
-        let reads = at("(in.flags & NVF_MESH_FLAGS_NO_DIRECTIONAL_SHADOWS_BIT) == 0u");
-        assert_eq!(reads.len(), 4);
-        assert!(reads.iter().all(|&i| directional < i && i < end));
-        assert!(include_str!("../../vendor/bevy_pbr/src/render/mesh_types.wesl").contains("const NVF_MESH_FLAGS_NO_DIRECTIONAL_SHADOWS_BIT: u32 = 1u << 26u;"));
+        let override_at = pbr.find("@if(SHADE_LIGHT)\n        if in.nvf_shade_shadow >= 0.0").expect("SHADE_LIGHT override in pbr_functions");
+        let fetch_at = directional + pbr[directional..].find("shadows::fetch_directional_shadow(").expect("directional shadow fetch");
+        assert!(directional < override_at && override_at < fetch_at && fetch_at < end);
+
+        let types = include_str!("../../vendor/bevy_pbr/src/render/pbr_types.wesl").replace("\r\n", "\n");
+        assert!(types.contains("@if(SHADE_LIGHT)\n    nvf_shade_shadow: f32,"));
+        assert!(types.contains("@if(SHADE_LIGHT)\n    pbr_input.nvf_shade_shadow = -1.0;"));
     }
 
     /// First-person depth (module notes): the squeeze keeps the near plane at 1, puts the
@@ -1912,11 +2150,36 @@ mod tests {
         let bindings = include_str!("nif_surface_bindings.wesl");
         let lift: Vec<&str> = shader.lines().filter(|l| !l.trim_start().starts_with("//") && l.contains("terrain.y")).collect();
         assert_eq!(lift.len(), 1, "one reader: {lift:?}");
-        assert!(lift[0].trim_start().starts_with("@if(NVF_PBR_REFLECT && ENVIRONMENT_MAP && !PREPASS_PIPELINE) if surface.emissive_rule.w > 0.5 && nvf_view_has_cube() {"), "{}", lift[0]);
+        assert!(lift[0].trim_start().starts_with("@if((NVF_PBR_REFLECT || NVF_PBR_METAL) && ENVIRONMENT_MAP && !PREPASS_PIPELINE) if surface.emissive_rule.w > 0.5 && nvf_view_has_cube() {"), "{}", lift[0]);
         assert!(lift[0].contains("nvf_metal_base(pbr_input.material.base_color.rgb, surface.terrain.y, pbr_input.material.metallic)"));
         assert!(!prepass.contains("terrain.y") && !bindings.contains(".terrain.y"));
         assert!(!shader.contains("NVF_PBR_METAL_LIFT"), "the experiment's defs are retired");
-        assert!(shader.contains("@if(NVF_PBR_REFLECT && ENVIRONMENT_MAP && !PREPASS_PIPELINE) fn nvf_metal_base("));
+        assert!(shader.contains("@if((NVF_PBR_REFLECT || NVF_PBR_METAL) && ENVIRONMENT_MAP && !PREPASS_PIPELINE) fn nvf_metal_base("));
+    }
+
+    /// #5131: under Physical lighting with reflections off authored materials are metallic
+    /// (authored.rs `authored_metallic`), so the main pass gets the metal def: the hold in views
+    /// without a cube and the metal gain's lift compile in (nif_material.wesl), while the
+    /// reflection weight stays under the reflections' opt-in. Without either, no def.
+    #[test]
+    fn the_metal_def_follows_reflections_or_physical_lighting() {
+        assert_eq!(metal_defs(false, false), &[] as &[&str]);
+        assert_eq!(metal_defs(true, false), &[METAL_DEF]);
+        assert_eq!(metal_defs(false, true), &[METAL_DEF]);
+        assert_eq!(metal_defs(true, true), &[METAL_DEF]);
+        let shader = include_str!("nif_material.wesl");
+        for needle in [
+            "@if((NVF_PBR_REFLECT || NVF_PBR_METAL) && ENVIRONMENT_MAP && !PREPASS_PIPELINE) fn nvf_view_has_cube()",
+            "@if((NVF_PBR_REFLECT || NVF_PBR_METAL) && ENVIRONMENT_MAP && !PREPASS_PIPELINE) import bevy_pbr::render::mesh_view_bindings::light_probes;",
+            "@if(!PREPASS_PIPELINE && (NVF_PBR_REFLECT || NVF_PBR_METAL) && !ENVIRONMENT_MAP) if surface.emissive_rule.w > 0.5 {",
+            "@if(!PREPASS_PIPELINE && (NVF_PBR_REFLECT || NVF_PBR_METAL) && ENVIRONMENT_MAP) if surface.emissive_rule.w > 0.5 && !nvf_view_has_cube() {",
+        ] {
+            assert_eq!(shader.matches(needle).count(), 1, "{needle}");
+        }
+        // The reflection weight (the legacy materials' zero) is the opt-in's alone.
+        let weight = shader.lines().find(|l| l.contains("let reflect_weight = ")).expect("the reflection weight");
+        let block = shader[..shader.find(weight).unwrap()].lines().last().unwrap();
+        assert_eq!(block.trim(), "@if(!PREPASS_PIPELINE && NVF_PBR_REFLECT && ENVIRONMENT_MAP) {");
     }
 
     /// CPU mirror of the shaders' edge formula (nif_material.wesl, tree.wesl).
