@@ -120,8 +120,8 @@ the ESM audit, the extender census, the function registry and the code were read
   rule is built (`functions/actor.rs` `essential`, `tweaks.hardcore_essential_companions`).
 - [reputation.md §4](docs/spec-notes/reputation.md) lists disguises as not built; seen
   crimes ending a disguise are in `crime.rs` (#5317).
-- [combat-dialogue.md](docs/spec-notes/combat-dialogue.md) says the Pickpocket line is "not
-  said: pickpocketing is not built"; pickpocketing is built and says it (`pickpocket.rs`).
+- [combat-dialogue.md](docs/spec-notes/combat-dialogue.md) said the Pickpocket line was "not
+  said: pickpocketing is not built"; it is said (`pickpocket.rs`). Corrected 2026-12-02.
 
 ## Port log (New Vitas session, 2026-12-02)
 
@@ -142,3 +142,9 @@ the ESM audit, the extender census, the function registry and the code were read
    HEAD lacks `fnv-snap`, so `--locked` refuses; the change is one expression in
    `pose_doors` and a doc line. Vita side: New Vitas has its own door rule
    (`nvv-game/src/objanim.rs` `loose_bones`) and does not use this; it needs its own port.
+3. Gameplay / combat: no gap left with written behaviour to port. The open items (NPCs
+   yielding, staggers by damage, pinned limbs, Observe Combat's running away, the recipe
+   menu's "Made at" category) have no rule in the notes or the catalogue; several "not
+   built" lines in the notes are stale (Adjust Limb Damage, DisableAllMines and Light Step
+   are built). They need an observer capture or an owner decision first, so nothing was
+   guessed. combat-dialogue.md's Pickpocket row corrected.
