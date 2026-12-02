@@ -1946,6 +1946,12 @@ pub struct Game<'a> {
     pub(crate) detection_round: Option<crate::detection::Round>,
     /// Factions kept for a frame of the combat AI ([`Game::begin_faction_frame`]).
     pub(crate) faction_frame: Option<crate::functions::actor::FactionKeep>,
+    /// The quests' dialogue conditions worked out once while one line is chosen
+    /// (`Game::select_among_but`): every line of a quest asks the same of the same speaker
+    /// and listener [engineering choice: 96 of a Detection topic's 133 lines asked one of
+    /// 32 quests' conditions, each again, for a Gecko that says none (New Vitas on the
+    /// Vita, 2026-12-02)]. Conditions with GetRandomPercent are asked each time.
+    pub(crate) quest_cond_memo: Option<std::collections::HashMap<FormId, Vec<crate::cond::CondResult>>>,
     /// Every actor's detection state (Normal, Alert, Combat, Lost), its alert and target
     /// lists, and detection events waiting to be heard (`crate::awareness`). The actors'
     /// states and lists and StartCombat's pairs are saved (a fight survives a save and
@@ -3284,6 +3290,7 @@ impl<'a> Game<'a> {
             detection: Default::default(),
             detection_round: None,
             faction_frame: None,
+            quest_cond_memo: None,
             awareness: Default::default(),
             provocations: Default::default(),
             nav_switches: Default::default(),
