@@ -520,13 +520,17 @@ impl<K: Snap + Ord, V: Snap> Snap for BTreeMap<K, V> {
         }
     }
     fn get(r: &mut Reader) -> Result<Self, Error> {
+        // Built in bulk, not by inserting entry by entry: inserting keys in order leaves
+        // each node about half full, so a large map held nearly twice its entries' bytes
+        // (the placed references: 55.6 MiB for 30 MiB of entries, measured 2026-12-02 with
+        // newvitas nvv-snapsize). A repeated key keeps its last value, as inserting did.
         let n = get_len(r)?;
-        let mut m = BTreeMap::new();
+        let mut v = Vec::with_capacity(n.min(1 << 20));
         for _ in 0..n {
             let k = K::get(r)?;
-            m.insert(k, V::get(r)?);
+            v.push((k, V::get(r)?));
         }
-        Ok(m)
+        Ok(v.into_iter().collect())
     }
 }
 
@@ -538,12 +542,13 @@ impl<K: Snap + Ord> Snap for BTreeSet<K> {
         }
     }
     fn get(r: &mut Reader) -> Result<Self, Error> {
+        // In bulk, as BTreeMap's.
         let n = get_len(r)?;
-        let mut m = BTreeSet::new();
+        let mut v = Vec::with_capacity(n.min(1 << 20));
         for _ in 0..n {
-            m.insert(K::get(r)?);
+            v.push(K::get(r)?);
         }
-        Ok(m)
+        Ok(v.into_iter().collect())
     }
 }
 
