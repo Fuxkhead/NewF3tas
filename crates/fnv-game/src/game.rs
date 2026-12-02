@@ -7772,6 +7772,12 @@ impl<'a> Game<'a> {
     /// removed and it is used ([`Game::ingest`]: its effects with the item's potency, the
     /// usage monitor and the addiction roll). EquipItem of an aid item does the same.
     pub fn consume(&mut self, actor: FormId, item: FormId) -> Result<Vec<u32>, String> {
+        self.consume_on(actor, item, None)
+    }
+
+    /// [`Game::consume`] aimed at one limb (its condition code, 25-30), as the Pip-Boy's
+    /// CND page uses a Stimpak on the limb chosen ([`Game::ingest_on`]).
+    pub fn consume_on(&mut self, actor: FormId, item: FormId, limb: Option<u16>) -> Result<Vec<u32>, String> {
         if self.handled(crate::nvse_showoff::ON_PRE_ACTIVATE_INVENTORY_ITEM_ALT)
             && self.world.item_count(actor, item).unwrap_or(0) > 0
             && !self.pre_activate_inventory_item_alt(actor, item, 0, true)
@@ -7783,7 +7789,7 @@ impl<'a> Game<'a> {
             return Err(format!("{} carries no {}", self.data.name(actor), self.data.name(item)));
         }
         self.emit(EventKind::ItemRemoved { from: actor, item, count: 1, silent: false });
-        Ok(self.ingest(actor, item).effects)
+        Ok(self.ingest_on(actor, item, limb).effects)
     }
 
     /// ScriptEffectStart of an effect taking hold later (`crate::abilities`).
