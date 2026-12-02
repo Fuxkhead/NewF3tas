@@ -169,3 +169,14 @@ the ESM audit, the extender census, the function registry and the code were read
    GetGold and GetAmountSoldStolen return in New Vegas, what "clothing value" is, the
    one-to-one threat ratio's formula, GetWalkSpeed's unit, IsKillerObject's meaning): an
    observer capture would settle them. No Vita-side change: the port links `fnv-game`.
+6. Player death (the user's request, 2026-12-02): the death camera, death music, held
+   controls, hidden HUD and reload of the newest living save were already built
+   (`death_cam.rs`, `music.rs`, `save/death_recovery.rs`). Changed: the "You are dead."
+   message is gone (the user: the original shows none) from combat and drowning deaths,
+   with its six translations; the Skip Death Camera tweak takes the Activate button on a
+   controller and an attack from any device. Not done: an orbiting camera (against the
+   owner's 2026-10-25 ruling), a game-over box (its words are not in the data), closing
+   menus on death (the game logic stands still behind a menu). Checked with the engine's
+   crates fetched (the user's OK): engine clippy `-D warnings`, the death camera tests,
+   nvf-play's combat, drowning, tweaks and settings tests, fnv-util's language tests.
+   No Vita-side change made: the Vita port's own death screen is the New Vitas session's.
