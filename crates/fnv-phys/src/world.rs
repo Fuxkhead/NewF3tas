@@ -1860,6 +1860,35 @@ impl Queries<'_> {
         out
     }
 
+    /// The characters (ids from [`PhysWorld::add_character`], sorted) whose controller
+    /// shape overlaps a keyframed body of reference `form_id` where the body stands now,
+    /// solid or not (`PhysWorld::set_ref_keyframed_solid`). For a door at the end of its
+    /// sequence: its moving parts stay non-solid while this is not empty, so they never
+    /// come to rest around a character (doors.md §4) [design: owner request 2026-10-09].
+    pub fn keyframed_character_overlaps(&self, form_id: u32) -> Vec<u32> {
+        let w = &self.world.w;
+        let Some(bodies) = self.world.keyframed.get(&form_id) else { return Vec::new() };
+        let characters = |_: ColliderHandle, c: &Collider| matches!(Owner::decode(c.user_data), Some(Owner::Character { .. }));
+        let f = QueryFilter::default().exclude_sensors().predicate(&characters);
+        let mut out = Vec::new();
+        for &b in bodies {
+            let Some(body) = w.bodies.get(b) else { continue };
+            for &c in body.colliders() {
+                let col = &w.colliders[c];
+                // The body's pose now (`pose_ref_object` sets it at once), not the
+                // collider's cached one, which a disabled collider keeps until a step.
+                let pose = col.position_wrt_parent().map_or(*body.position(), |local| *body.position() * *local);
+                out.extend(w.intersect_shape(pose, col.shape(), f).filter_map(|(_, co)| match Owner::decode(co.user_data) {
+                    Some(Owner::Character { id }) => Some(id),
+                    _ => None,
+                }));
+            }
+        }
+        out.sort_unstable();
+        out.dedup();
+        out
+    }
+
     /// Every entity whose collision overlaps a convex `shape` placed at `at`, sorted.
     pub fn overlap(&self, shape: &Shape, at: &Iso, filter: &Filter) -> Result<Vec<Owner>, ConvertError> {
         let (pose, shape) = probe(shape, at, self.world.k)?;

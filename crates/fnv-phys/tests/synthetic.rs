@@ -3762,3 +3762,65 @@ fn holding_changes_nothing_for_characters_that_are_not_stuck() {
         assert_eq!(n, 0, "scene {i}");
     }
 }
+
+#[test]
+fn a_door_stays_open_to_a_character_standing_where_it_comes_to_rest() {
+    // doors.md §4 [design: owner request 2026-10-09]: the panel of `a_swinging_door_is_not_solid`
+    // comes to rest (closes) on a character standing in the doorway. The overlap query finds
+    // the character, so the door is kept non-solid: the character is neither pushed nor
+    // stuck, and walks out; then nothing overlaps, the door is made solid and blocks.
+    let mut w = ground();
+    let panel = CollisionObject {
+        layer: layers::ANIM_STATIC,
+        node_transform: Iso { translation: [0.0, -50.0, 0.0], rotation: ID },
+        body_transform: Iso { translation: [0.0, 50.0, 100.0], rotation: ID },
+        ..object(boxed([4.0, 50.0, 100.0]), Motion::Keyframed)
+    };
+    let pose = at(7, [100.0, 0.0, 0.0]);
+    w.add_ref(&pose, &[panel]);
+    assert!(w.queries().keyframed_character_overlaps(7).is_empty(), "nobody near: solid on the first frame at rest");
+    // The door swings (not solid) while the character steps into the doorway.
+    w.set_ref_keyframed_solid(7, false);
+    let mut c = w.add_character(1, CharacterParams::default(), [100.0, 0.0, 10.0]);
+    settle(&mut w, &mut c, 30);
+    let before = c.feet;
+    assert_eq!(w.queries().keyframed_character_overlaps(7), vec![1], "the closed panel overlaps the character");
+    assert_eq!(w.queries().keyframed_character_overlaps(8), Vec::<u32>::new(), "no such door");
+    // Kept non-solid: standing still, the character is not pushed.
+    settle(&mut w, &mut c, 30);
+    assert!((c.feet[0] - before[0]).abs() < 1.0 && (c.feet[1] - before[1]).abs() < 1.0, "not pushed: {before:?} -> {:?}", c.feet);
+    // It steps out, so the door is solid again and blocks the way back.
+    walk(&mut w, &mut c, [-80.0, 0.0], 60);
+    assert!(c.feet[0] < 60.0, "walked out of the doorway: {:?}", c.feet);
+    assert!(w.queries().keyframed_character_overlaps(7).is_empty(), "nobody in the doorway now");
+    assert_eq!(w.set_ref_keyframed_solid(7, true), 1);
+    walk(&mut w, &mut c, [80.0, 0.0], 150);
+    assert!(c.feet[0] < 100.0 - 4.0, "blocked by the closed door: {:?}", c.feet);
+}
+
+#[test]
+fn a_door_leaf_posed_open_onto_a_character_finds_it_at_once() {
+    // The leaf's rest pose, not where its collider stood at the last step: posed open
+    // (`pose_ref_object`) onto a character, the overlap is found before any step; posed
+    // back, it is not.
+    let mut w = ground();
+    let panel = CollisionObject {
+        layer: layers::ANIM_STATIC,
+        node_transform: Iso { translation: [0.0, -50.0, 0.0], rotation: ID },
+        body_transform: Iso { translation: [0.0, 50.0, 100.0], rotation: ID },
+        ..object(boxed([4.0, 50.0, 100.0]), Motion::Keyframed)
+    };
+    let body_transform = panel.body_transform;
+    let pose = at(7, [100.0, 0.0, 0.0]);
+    w.add_ref(&pose, &[panel]);
+    w.set_ref_keyframed_solid(7, false);
+    let mut c = w.add_character(1, CharacterParams::default(), [100.0, 200.0, 10.0]);
+    settle(&mut w, &mut c, 30);
+    assert!(w.queries().keyframed_character_overlaps(7).is_empty(), "the closed leaf is far from the character");
+    let open = Iso { translation: [0.0, 150.0, 0.0], rotation: ID };
+    assert!(w.pose_ref_object(&pose, 0, &open, &body_transform));
+    assert_eq!(w.queries().keyframed_character_overlaps(7), vec![1], "the open leaf lands on the character");
+    let closed = Iso { translation: [0.0, -50.0, 0.0], rotation: ID };
+    assert!(w.pose_ref_object(&pose, 0, &closed, &body_transform));
+    assert!(w.queries().keyframed_character_overlaps(7).is_empty());
+}

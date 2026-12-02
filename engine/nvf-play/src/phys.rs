@@ -493,7 +493,8 @@ pub struct PosedDoor {
     pub open_by_default: bool,
     /// The sequence (true: "Open") and time its bodies were last posed at.
     pub shown: Option<(bool, f32)>,
-    /// Whether its moving parts were last made solid (not while it swings).
+    /// Whether its moving parts were last made solid (not while it swings, nor at rest
+    /// while they overlap a character: doors.md §4).
     pub solid: Option<bool>,
 }
 
@@ -2462,8 +2463,11 @@ fn pose_doors(sim: Res<SimState>, mut doors: ResMut<crate::doors::Doors>, mut ph
         let Some(door) = doors.get(id) else { continue };
         let (open, time) = door.motion.pose();
         d.pose(&mut phys.world, open, time, door.motion.closed());
-        // The moving parts are not solid while the door swings (`DoorMotion::swinging`).
-        let solid = !door.motion.swinging();
+        // The moving parts are not solid while the door swings (`DoorMotion::swinging`),
+        // nor at rest while they overlap a character, so they never come to rest around
+        // one: solid once it has stepped clear (doors.md §4) [design: owner request
+        // 2026-10-09]. Queried only while the door is at rest and not yet solid.
+        let solid = !door.motion.swinging() && (d.solid == Some(true) || phys.world.queries_no_hitvol().keyframed_character_overlaps(id).is_empty());
         if d.solid != Some(solid) {
             phys.world.set_ref_keyframed_solid(id, solid);
             d.solid = Some(solid);

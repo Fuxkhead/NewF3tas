@@ -79,6 +79,8 @@ the ESM audit, the extender census, the function registry and the code were read
 ## 5. Physics, collision, world streaming
 
 - [x] Havok shapes as rapier3d bodies, character controller, grab, drowning — [physics](docs/spec-notes/collision.md), `crates/fnv-phys`
+- [x] Doors solid again only once no character overlaps their moving parts at rest
+  (built 2026-12-02 from the owner's request; the original's way unchecked) — [doors §4](docs/spec-notes/doors.md), `fnv_phys::Queries::keyframed_character_overlaps`, `engine/nvf-play/src/phys.rs` `pose_doors`
 - [x] World streaming 5×5, terrain, four LOD levels, interiors by portals — [status §2](docs/status.md), `crates/fnv-world`
 - [~] Ragdolls: corpses, knockdowns, get-up; armour ragdoll templates serve only mods — [ragdoll](docs/spec-notes/ragdoll.md)
 - [~] Projectiles: launch session traits from temporary bases not built — [status §4](docs/status.md)
@@ -118,6 +120,8 @@ the ESM audit, the extender census, the function registry and the code were read
   rule is built (`functions/actor.rs` `essential`, `tweaks.hardcore_essential_companions`).
 - [reputation.md §4](docs/spec-notes/reputation.md) lists disguises as not built; seen
   crimes ending a disguise are in `crime.rs` (#5317).
+- [combat-dialogue.md](docs/spec-notes/combat-dialogue.md) says the Pickpocket line is "not
+  said: pickpocketing is not built"; pickpocketing is built and says it (`pickpocket.rs`).
 
 ## Port log (New Vitas session, 2026-12-02)
 
@@ -129,3 +133,12 @@ the ESM audit, the extender census, the function registry and the code were read
    and fnvtool, and `fnvtool script stubs` over the ten masters (stubs 0, no_op 6,
    unhandled_used 0, unnamed_called 1, as `tools/smoke/expected/script-stubs.toml`). No
    Vita-side change needed: the port links `fnv-game` as is.
+2. World / physics: doors.md §4 built. A door at the end of its sequence keeps its moving
+   parts non-solid while any character's controller overlaps them where they rest, and is
+   solid once none does (`fnv_phys::Queries::keyframed_character_overlaps`, `pose_doors`).
+   Checked: `cargo test --release --locked -p fnv-phys` (all pass, two new tests in
+   `tests/synthetic.rs`), clippy `-D warnings` on fnv-phys. Not checked: the engine build
+   (`engine/`): its crates were never fetched on this machine, and `engine/Cargo.lock` at
+   HEAD lacks `fnv-snap`, so `--locked` refuses; the change is one expression in
+   `pose_doors` and a doc line. Vita side: New Vitas has its own door rule
+   (`nvv-game/src/objanim.rs` `loose_bones`) and does not use this; it needs its own port.
