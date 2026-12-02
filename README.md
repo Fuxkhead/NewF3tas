@@ -1,5 +1,5 @@
 # New Vitas
-
+vibecoded
 An open-source, clean-room port of **Fallout: New Vegas** for the **PlayStation Vita**, built on top of [NVForever](https://github.com/LootJunkieAzza/NVForever)'s format and game-simulation crates with a custom Vita engine and renderer written from scratch in Rust (`vitaGL` / GXM).
 
 Like NVForever, it runs on the data files from *your own copy* of the game (Steam or GOG; base game plus optional DLCs). It ships no Bethesda content and contains no Bethesda or Gamebryo code.
