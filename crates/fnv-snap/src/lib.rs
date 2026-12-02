@@ -619,6 +619,25 @@ impl<T: Snap> Snap for std::sync::OnceLock<T> {
     }
 }
 
+/// A value behind a lock (a cache filled as the game runs): written as it is now.
+impl<T: Snap> Snap for std::sync::RwLock<T> {
+    fn put(&self, w: &mut Vec<u8>) {
+        self.read().unwrap_or_else(|p| p.into_inner()).put(w);
+    }
+    fn get(r: &mut Reader) -> Result<Self, Error> {
+        Ok(std::sync::RwLock::new(T::get(r)?))
+    }
+}
+
+impl<T: Snap> Snap for std::sync::Mutex<T> {
+    fn put(&self, w: &mut Vec<u8>) {
+        self.lock().unwrap_or_else(|p| p.into_inner()).put(w);
+    }
+    fn get(r: &mut Reader) -> Result<Self, Error> {
+        Ok(std::sync::Mutex::new(T::get(r)?))
+    }
+}
+
 impl<T: Snap> Snap for std::cell::OnceCell<T> {
     fn put(&self, w: &mut Vec<u8>) {
         match self.get() {
