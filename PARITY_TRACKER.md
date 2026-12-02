@@ -148,3 +148,12 @@ the ESM audit, the extender census, the function registry and the code were read
    built" lines in the notes are stale (Adjust Limb Damage, DisableAllMines and Light Step
    are built). They need an observer capture or an owner decision first, so nothing was
    guessed. combat-dialogue.md's Pickpocket row corrected.
+4. UI, audio, saves: nothing ported; nothing left that can be without a guess. The open
+   items are: the SetNPCRadio line filter (documented only as "a filter effect", its kind
+   unknown; engine audio, `nvf-play/src/radio.rs`), the radio's signal found / lost sounds
+   (the SOUN records exist, when they play is not documented), SetRadioToDialogueOnlyMode
+   (no number in the table, no shipped caller), the Pip-Boy radio screen and the item-menu
+   search bar (engine UI; the retail game has no search bar), renaming saves (an
+   NVForever feature, the retail game has none) and in-place loading (left out by design,
+   save-load.md §6.1). Each needs an observer capture, an owner decision or an engine
+   build, which this machine cannot do without fetching the engine's crates.
