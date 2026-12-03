@@ -48,6 +48,10 @@ pub const SPEECH_CHALLENGE_DIFFICULTIES: [(&str, f64); 5] = [
 /// game units ([`Game::walk_up_greet`]) [design: twice the AI's standard talk distance].
 pub const WALK_UP_REACH: f32 = 300.0;
 
+/// GetRandomPercent's function index (opcode 0x104D − 0x1000, `functions::mod`): a quest's
+/// conditions that ask it are not kept for a choice ([`Game::quest_cond_memo`]).
+const GET_RANDOM_PERCENT: u16 = 0x4D;
+
 /// The dialogue menu's code [documented: GECK wiki GetMenuTargetRef, owner export: menu
 /// 1009's target is the actor being spoken to; observed: one script of the masters
 /// tests `MenuMode 1009`].
@@ -433,7 +437,18 @@ impl<'a> Game<'a> {
                 return Err(Blocked::QuestNotRunning(q));
             }
             if let Some(c) = data.quests.get(&q).map(|d| &d.conditions).filter(|c| !c.is_empty()) {
-                let r = self.eval_conditions(c, Some(speaker), listener, &format!("QUST {q} dialogue"));
+                let r = match self.quest_cond_memo.as_ref().and_then(|m| m.get(&q)) {
+                    Some(r) => r.clone(),
+                    None => {
+                        let r = self.eval_conditions(c, Some(speaker), listener, &format!("QUST {q} dialogue"));
+                        if !c.iter().any(|x| x.function == GET_RANDOM_PERCENT) {
+                            if let Some(m) = self.quest_cond_memo.as_mut() {
+                                m.insert(q, r.clone());
+                            }
+                        }
+                        r
+                    }
+                };
                 if !crate::cond::combine_results(&r) {
                     return Err(Blocked::QuestConditions(q, r));
                 }
@@ -552,6 +567,15 @@ impl<'a> Game<'a> {
     /// line stored further down is not said in its place.
     #[allow(clippy::too_many_arguments)]
     fn select_among_but(&mut self, speaker: FormId, listener: Option<FormId>, lines: &[FormId], keep: &impl Fn(&InfoDef) -> bool, lead_only: bool, says: Says, stale: &BTreeSet<FormId>) -> Option<FormId> {
+        // The quests' conditions once for the whole choice ([`Game::quest_cond_memo`]).
+        let outer = self.quest_cond_memo.replace(Default::default());
+        let line = self.select_among_memo(speaker, listener, lines, keep, lead_only, says, stale);
+        self.quest_cond_memo = outer;
+        line
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn select_among_memo(&mut self, speaker: FormId, listener: Option<FormId>, lines: &[FormId], keep: &impl Fn(&InfoDef) -> bool, lead_only: bool, says: Says, stale: &BTreeSet<FormId>) -> Option<FormId> {
         let dv = self.dialogue_view();
         // Once for all the lines: a talking activator listens as its talking actor
         // ([`Game::line_verdict`], [`Game::conditions_target`]).

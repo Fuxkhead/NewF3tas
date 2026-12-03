@@ -2032,7 +2032,7 @@ pub(crate) fn call(g: &mut Game, ctx: &RunCtx, name: &str, subject: Option<FormI
 /// whose current cell is in `loaded_cells` (including actors moved or walked into a loaded cell)
 /// and live created actors in `loaded_cells`, in FormID order. Unlike `Game::package_actors`,
 /// this excludes actors in unloaded cells that previously chose a package.
-fn loaded_processing_actors(g: &Game) -> std::collections::BTreeSet<FormId> {
+pub(crate) fn loaded_processing_actors(g: &Game) -> std::collections::BTreeSet<FormId> {
     let mut out = std::collections::BTreeSet::new();
     if g.loaded_cells.is_empty() {
         return out;

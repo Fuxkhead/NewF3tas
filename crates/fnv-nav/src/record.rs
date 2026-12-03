@@ -46,7 +46,7 @@ pub mod link_kind {
 }
 
 /// One NVTR triangle (16 bytes).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, fnv_snap::Snap)]
 pub struct Triangle {
     /// Vertex indices into the navmesh's NVVX.
     pub v: [u16; 3],
@@ -72,7 +72,7 @@ impl Triangle {
 }
 
 /// NVDP: a door next to a triangle.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, fnv_snap::Snap)]
 pub struct DoorLink {
     /// The door reference (load-order FormID).
     pub door: u32,
@@ -80,7 +80,7 @@ pub struct DoorLink {
 }
 
 /// NVEX: where a linked edge leads.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, fnv_snap::Snap)]
 pub struct EdgeLink {
     /// [`link_kind`].
     pub kind: u32,
@@ -91,7 +91,7 @@ pub struct EdgeLink {
 }
 
 /// NVGD: the navmesh's own triangle lookup grid.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, fnv_snap::Snap)]
 pub struct NavGrid {
     pub divisor: u32,
     pub max_x_distance: f32,
@@ -103,7 +103,7 @@ pub struct NavGrid {
 }
 
 /// A NAVM record.
-#[derive(Debug, Clone, PartialEq, Default)]
+#[derive(Debug, Clone, PartialEq, Default, fnv_snap::Snap)]
 pub struct NavMeshRecord {
     /// Load-order FormID.
     pub form_id: u32,

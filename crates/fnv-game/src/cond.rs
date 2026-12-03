@@ -13,7 +13,7 @@ use std::collections::HashMap;
 /// The comparison in the top three bits of the type byte [documented: xEdit
 /// wbDefinitionsFNV.pas, CTDA "Type": Equal to, Not equal to, Greater than, Greater than
 /// or equal to, Less than, Less than or equal to].
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[derive(fnv_snap::Snap, Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Cmp {
     Eq,
@@ -56,7 +56,7 @@ pub const FLAG_USE_GLOBAL: u8 = 0x04;
 
 /// Who the function runs on [documented: xEdit, CTDA "Run On": Subject, Target,
 /// Reference, Combat Target, Linked Reference].
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[derive(fnv_snap::Snap, Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(tag = "on", content = "reference", rename_all = "snake_case")]
 pub enum RunOn {
     Subject,
@@ -69,7 +69,7 @@ pub enum RunOn {
 }
 
 /// What the function's result is compared with.
-#[derive(Debug, Clone, Copy, PartialEq, Serialize)]
+#[derive(fnv_snap::Snap, Debug, Clone, Copy, PartialEq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Operand {
     Value(f64),
@@ -77,7 +77,7 @@ pub enum Operand {
     Global(Option<u32>),
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize)]
+#[derive(fnv_snap::Snap, Debug, Clone, PartialEq, Serialize)]
 pub struct Condition {
     pub cmp: Cmp,
     /// Joined to the next condition with OR.
@@ -97,7 +97,7 @@ impl Condition {
 }
 
 /// xEdit parameter types per condition function index.
-#[derive(Debug, Clone, Default)]
+#[derive(fnv_snap::Snap, Debug, Clone, Default)]
 pub struct ParamTypes(pub HashMap<u16, Vec<String>>);
 
 impl ParamTypes {

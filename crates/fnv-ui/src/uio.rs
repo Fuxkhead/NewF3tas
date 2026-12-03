@@ -6,7 +6,7 @@
 use crate::{xml, Source};
 use std::collections::HashSet;
 
-#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+#[derive(fnv_snap::Snap, Clone, Debug, PartialEq, Eq, Hash)]
 pub enum Condition {
     True,
     /// [observed: Fallout: New Vegas 1.4.0.525 + xNVSE 6.4.9 + UI Organizer 230,
@@ -127,13 +127,13 @@ fn has_darn_ui(src: &dyn Source, plugin: &dyn Fn(&str) -> bool) -> bool {
         || src.read(&prefab_path("darn\\text_box.xml")).is_some()
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+#[derive(fnv_snap::Snap, Clone, Debug, PartialEq, Eq, Hash)]
 pub enum Target {
     Menu(String),
     Prefab(String),
 }
 
-#[derive(Clone, Debug)]
+#[derive(fnv_snap::Snap, Clone, Debug)]
 pub struct Entry {
     pub list: String,
     pub line: usize,

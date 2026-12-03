@@ -162,7 +162,7 @@ the named ordinary lateral-clearance source handlers, or the engine's own words 
 `AdvLevel`, `bat`) and that no
 master script calls are counted by `console::unhandled_unused`. The test
 `registered_names_are_catalogue_console_commands` pins the two numbers: **33** in the
-wiki's "Console Functions" category, **90** others. Implementing one lowers a number
+wiki's "Console Functions" category, **60** others. Implementing one lowers a number
 there; a catalogue update that adds one raises it. Sorted (2026-10-31):
 
 **Console functions players use**: all built (`cow`, `coe`, `saq`, `rdf`, `rat`, `zap`,
@@ -183,7 +183,7 @@ menu words `delete`, `depth`, `front`, `iso`, `reload`, `stack`,
 `use`, `usz`, `visible` [hypothesis for each: from its catalogue summary; revisit one
 when a player or a capture campaign asks for it].
 
-**The other 75** are script functions no master calls, many listed by the wiki as
+**The other 60** are script functions no master calls, many listed by the wiki as
 unused in New Vegas (`ModPCSkill`, `GetFactionReaction`, …) or as conditions with an opcode
 (`GetGold`, …). `GetCurrentWeatherPercent`, `IsSnowing`,
 `IsPleasant` and `IsCloudy` now read the reported weather sample and are no longer
@@ -193,7 +193,7 @@ engine word. The expected source census was 33/90, then 33/85; 33/77 since #3615
 (2026-11-23) registered eight base-game functions players' games call (SameFaction,
 SameSex, HasFriendDisposition, GetFatiguePercentage, GetTimeDead, GetLastHitCritical,
 GetIsObjectType, GetVampire); 33/76 since #3787 registered SameSexAsPC; 33/75 since
-`ModScale` was wired through `functions::objects::handles_source` and `console::registry`. All four console controls,
+`ModScale` was wired through `functions::objects::handles_source` and `console::registry`. 33/64 since 2026-12-02 (`PARITY_TRACKER.md`) registered ten condition functions (GetPCInFaction, GetPCIsClass, SameFactionAsPC, SameRaceAsPC, SameRace, IsActorEvil, GetIsPlayableRace, ChallengeLocked, GetWindSpeed, GetTalkedToPCParam; `functions::conditions_rest`) and IsTorchOut as a no-op; 33/60 the same day registered GetActorsInHigh, GetArmorRatingUpperBody, IsContinuingPackagePCNear and GetDialogueEmotionValue (a no-op). All four console controls,
 including that census, passed in hosted checkout `098f6d07` (parents `72b385a5`,
 `c7aa2c76`; [run](https://github.com/LootJunkieAzza/NVForever/actions/runs/44168232041)).
 Earlier partial results remain recorded in PR #2772. Native

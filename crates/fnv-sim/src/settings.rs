@@ -7,7 +7,7 @@
 
 use serde::Serialize;
 
-#[derive(Debug, Clone, PartialEq, Serialize)]
+#[derive(fnv_snap::Snap, Debug, Clone, PartialEq, Serialize)]
 #[serde(untagged)]
 pub enum Setting {
     Float(f32),

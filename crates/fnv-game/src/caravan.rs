@@ -33,7 +33,7 @@ pub const HELP_WAR: FormId = FormId(0x0000_0189);
 /// The caps (the currency bet) [documented: FormID 0000000F].
 pub const CAPS: FormId = FormId(0xF);
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Default)]
+#[derive(fnv_snap::Snap, Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Default)]
 pub enum Suit {
     #[default]
     Hearts,
@@ -67,7 +67,7 @@ impl Suit {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Default)]
+#[derive(fnv_snap::Snap, Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Default)]
 pub enum Rank {
     /// An ace (1) or a numbered card (2–10).
     Num(u8),
@@ -168,7 +168,7 @@ impl Card {
 }
 
 /// A caravan card's record (CCRD; caravan.md §2).
-#[derive(Debug, Clone, Default, PartialEq)]
+#[derive(fnv_snap::Snap, Debug, Clone, Default, PartialEq)]
 pub struct CardDef {
     pub name: String,
     pub suit: Suit,
@@ -200,7 +200,7 @@ impl CardDef {
 }
 
 /// A Caravan deck's record (CDCK; caravan.md §2).
-#[derive(Debug, Clone, Default, PartialEq)]
+#[derive(fnv_snap::Snap, Debug, Clone, Default, PartialEq)]
 pub struct DeckDef {
     pub name: String,
     /// One per CARD subrecord, in the record's order.
@@ -261,7 +261,7 @@ fn is_zero(v: &u8) -> bool {
 }
 
 /// The player's games against one opponent (caravan.md §7).
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(fnv_snap::Snap, Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Record {
     pub won: u32,
     pub lost: u32,

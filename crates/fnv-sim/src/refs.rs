@@ -37,7 +37,7 @@ pub const FLAG_INITIALLY_DISABLED: u32 = 0x0000_0800;
 /// masters carry it [observed].
 pub const FLAG_NO_AI_ACQUIRE: u32 = 0x0200_0000;
 
-#[derive(Debug, Clone, Copy, PartialEq, Serialize)]
+#[derive(fnv_snap::Snap, Debug, Clone, Copy, PartialEq, Serialize)]
 pub struct Lock {
     pub level: u8,
     pub key: Option<FormId>,
@@ -72,7 +72,7 @@ impl Lock {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Serialize)]
+#[derive(fnv_snap::Snap, Debug, Clone, Copy, PartialEq, Serialize)]
 pub struct Teleport {
     /// The door reference at the destination.
     pub door: FormId,
@@ -87,7 +87,7 @@ pub struct Teleport {
 
 /// XMRK, the data of a map marker reference [documented: xEdit wbDefinitionsFNV.pas
 /// REFR "Map Marker Data"; schemas/fnv/world.json].
-#[derive(Debug, Clone, Copy, PartialEq, Default)]
+#[derive(fnv_snap::Snap, Debug, Clone, Copy, PartialEq, Default)]
 pub struct MapMarker {
     /// FNAM: 1 Visible, 2 Can Travel To, 4 "Show All" Hidden.
     pub flags: u8,
@@ -99,7 +99,7 @@ pub struct MapMarker {
 /// wbDefinitionsFNV.pas REFR "Radio Data"]: the range's radius, its type (0 Radius,
 /// 1 Everywhere, 2 Worldspace and Linked Interiors, 3 Linked Interiors, 4 Current Cell
 /// Only), the static percentage and the exterior position reference.
-#[derive(Debug, Clone, Copy, PartialEq, Default)]
+#[derive(fnv_snap::Snap, Debug, Clone, Copy, PartialEq, Default)]
 pub struct RadioData {
     pub radius: f32,
     pub range: u32,
@@ -107,7 +107,7 @@ pub struct RadioData {
     pub position_ref: Option<FormId>,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Serialize)]
+#[derive(fnv_snap::Snap, Debug, Clone, Copy, PartialEq, Serialize)]
 pub struct EnableParent {
     pub reference: FormId,
     pub opposite: bool,
@@ -124,7 +124,7 @@ pub struct EnableParent {
 /// activation) sets this one off after `delay` seconds [documented: xEdit
 /// wbDefinitionsFNV.pas "Activate Parent Ref" (reference, delay); GECK wiki Bethsoft
 /// Tutorial Traps; docs/spec-notes/traps.md §2].
-#[derive(Debug, Clone, Copy, PartialEq, Serialize)]
+#[derive(fnv_snap::Snap, Debug, Clone, Copy, PartialEq, Serialize)]
 pub struct ActivateParent {
     pub reference: FormId,
     pub delay: f32,
@@ -134,7 +134,7 @@ pub struct ActivateParent {
 /// boxes, collision markers [documented: xEdit REFR XPRM]. `bounds` are read as half
 /// extents, a sphere's radius being the first [hypothesis: docs/spec-notes/physics.md
 /// §4.1].
-#[derive(Debug, Clone, Copy, PartialEq, Serialize)]
+#[derive(fnv_snap::Snap, Debug, Clone, Copy, PartialEq, Serialize)]
 pub struct Primitive {
     pub sphere: bool,
     pub bounds: [f32; 3],
@@ -144,7 +144,7 @@ pub struct Primitive {
 /// wiki GetFormFlag] (docs/spec-notes/cells-refs.md §2).
 pub const INACCESSIBLE: u32 = 0x100;
 
-#[derive(Debug, Clone, PartialEq, Serialize)]
+#[derive(fnv_snap::Snap, Debug, Clone, PartialEq, Serialize)]
 pub struct PlacedRef {
     pub id: FormId,
     #[serde(serialize_with = "ser_sig")]
@@ -248,7 +248,7 @@ impl PlacedRef {
 
 pub const REF_SIGS: &[&[u8; 4]] = &[b"REFR", b"ACHR", b"ACRE", b"PGRE"];
 
-#[derive(Default)]
+#[derive(fnv_snap::Snap, Default)]
 pub struct RefTable {
     pub refs: BTreeMap<FormId, PlacedRef>,
     /// Lower-case Editor ID -> reference.

@@ -4997,7 +4997,7 @@ fn hit_actor(
             }
             None => dealt,
         };
-        return hit_player(rt, sim, dealt, info, stats, hud, effects, feedback, blast).map(|r| (r, None));
+        return hit_player(rt, sim, dealt, info, stats, effects, feedback, blast).map(|r| (r, None));
     }
     // Another co-op player's: their game takes it, with their own armour (`remote_hits`).
     if rt.game.is_coop_actor(target) {
@@ -5152,7 +5152,7 @@ pub fn set_god_mode(on: bool) {
 /// Another actor hits the player (module notes): the player's health takes the damage
 /// through `Game::hit`, and at 0 the player dies.
 #[allow(clippy::too_many_arguments)]
-fn hit_player(rt: &mut crate::script::Runtime, sim: &mut SimState, dealt: f32, info: HitInfo, stats: &mut CombatStats, hud: Option<&mut HudMessage>, effects: &[FormId], feedback: &mut HitFeedback, blast: &[LimbHit]) -> Option<HitResult> {
+fn hit_player(rt: &mut crate::script::Runtime, sim: &mut SimState, dealt: f32, info: HitInfo, stats: &mut CombatStats, effects: &[FormId], feedback: &mut HitFeedback, blast: &[LimbHit]) -> Option<HitResult> {
     let by = info.attacker.map_or("?".to_string(), |a| sim.ref_name(Some(&rt.game), a.0).map_or_else(|| a.to_string(), str::to_string));
     stats.player_hits += 1;
     if god_mode() {
@@ -5181,10 +5181,8 @@ fn hit_player(rt: &mut crate::script::Runtime, sim: &mut SimState, dealt: f32, i
     }
     if r.died {
         stats.player_died = true;
+        // No message on the screen: the original shows none [the owner, 2026-12-02].
         info!("combat: the player died, killed by {by}");
-        if let Some(h) = hud {
-            h.show(tr("You are dead.").to_string());
-        }
     }
     Some(r)
 }

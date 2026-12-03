@@ -17,6 +17,7 @@
 
 pub(crate) mod actor;
 mod ai_state;
+pub(crate) mod conditions_rest;
 pub mod camera;
 pub mod console;
 mod fighting;
@@ -435,6 +436,23 @@ pub fn registry() -> &'static [(u16, &'static str, Kind)] {
             (0x123A, "RemoveReputation", Impl(reputation::remove_reputation)),
             (0x123B, "AddReputationExact", Impl(reputation::add_reputation_exact)),
             (0x123E, "GetReputationPct", Impl(reputation::get_reputation_pct)),
+            // Condition functions no shipped data calls, for mods' CTDAs and scripts
+            // (conditions_rest.rs, PARITY_TRACKER.md §2).
+            (0x1084, "GetPCInFaction", Impl(conditions_rest::get_pc_in_faction)),
+            (0x1081, "GetPCIsClass", Impl(conditions_rest::get_pc_is_class)),
+            (0x1085, "SameFactionAsPC", Impl(conditions_rest::same_faction_as_pc)),
+            (0x1086, "SameRaceAsPC", Impl(conditions_rest::same_race_as_pc)),
+            (0x102B, "SameRace", Impl(conditions_rest::same_race_fn)),
+            (0x1139, "IsActorEvil", Impl(conditions_rest::is_actor_evil)),
+            (0x10FE, "GetIsPlayableRace", Impl(conditions_rest::get_is_playable_race)),
+            (0x125F, "ChallengeLocked", Impl(conditions_rest::challenge_locked)),
+            (0x1093, "GetWindSpeed", Impl(conditions_rest::get_wind_speed)),
+            (0x10AC, "GetTalkedToPCParam", Impl(conditions_rest::get_talked_to_pc_param)),
+            (0x1066, "IsTorchOut", NoOp("no torches: a leftover of Oblivion, unused in New Vegas [documented: catalogue summary, Unused Functions]")),
+            (0x122D, "GetActorsInHigh", Impl(conditions_rest::get_actors_in_high)),
+            (0x1112, "GetArmorRatingUpperBody", Impl(conditions_rest::get_armor_rating_upper_body)),
+            (0x1096, "IsContinuingPackagePCNear", Impl(conditions_rest::is_continuing_package_pc_near)),
+            (0x11B4, "GetDialogueEmotionValue", NoOp("does not work and always returns 0 in the original [documented: catalogue bugs, Unused Functions]")),
             // Objects in the world (objects.rs).
             (0x1025, "PlaceAtMe", Impl(objects::place_at_me)),
             (0x11D1, "PlaceLeveledActorAtMe", Impl(objects::place_leveled_actor_at_me)),

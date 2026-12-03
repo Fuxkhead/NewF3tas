@@ -92,7 +92,7 @@ pub const FORM_OFF_LIMITS: u32 = 0x0002_0000;
 pub const FORM_CANT_WAIT: u32 = 0x0008_0000;
 
 /// What a cell's record says about who owns it.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[derive(fnv_snap::Snap, Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct CellDef {
     pub owner: Option<FormId>,
     pub rank: Option<i32>,

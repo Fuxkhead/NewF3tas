@@ -41,7 +41,7 @@ use std::collections::HashMap;
 use std::fmt;
 use std::path::Path;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(fnv_snap::Snap, Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Prim {
     U8,
     U16,
@@ -105,14 +105,14 @@ impl Prim {
     }
 }
 
-#[derive(Debug, Clone)]
+#[derive(fnv_snap::Snap, Debug, Clone)]
 pub struct Field {
     pub name: String,
     pub ty: TypeDef,
     pub optional: bool,
 }
 
-#[derive(Debug, Clone)]
+#[derive(fnv_snap::Snap, Debug, Clone)]
 pub enum TypeDef {
     Prim(Prim),
     Named(String),
@@ -128,7 +128,7 @@ pub enum TypeDef {
     Union(Vec<(Option<usize>, TypeDef)>),
 }
 
-#[derive(Debug, Clone)]
+#[derive(fnv_snap::Snap, Debug, Clone)]
 pub struct SubDef {
     pub name: String,
     pub ty: TypeDef,
@@ -136,7 +136,7 @@ pub struct SubDef {
     pub note: Option<String>,
 }
 
-#[derive(Debug, Clone)]
+#[derive(fnv_snap::Snap, Debug, Clone)]
 pub struct RecordDef {
     pub name: String,
     pub confidence: String,
@@ -159,7 +159,7 @@ impl RecordDef {
     }
 }
 
-#[derive(Debug, Clone, Default)]
+#[derive(fnv_snap::Snap, Debug, Clone, Default)]
 pub struct Schema {
     pub types: HashMap<String, TypeDef>,
     pub common: HashMap<[u8; 4], SubDef>,

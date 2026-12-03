@@ -101,8 +101,21 @@ pub fn map_file(path: &Path) -> Result<Bytes, EsmError> {
     // NVForever, docs/design/install-layout.md). If another process truncates or
     // rewrites the file while it is mapped, reads may fault or see changed bytes;
     // that is the accepted trade-off for not copying 245 MB masters.
-    let map = unsafe { memmap2::Mmap::map(&file)? };
-    Ok(Bytes::from_owner(map))
+    #[cfg(not(target_os = "vita"))]
+    {
+        let map = unsafe { memmap2::Mmap::map(&file)? };
+        Ok(Bytes::from_owner(map))
+    }
+    // vita-probe: no mmap on the Vita. Reading the whole master costs its full size in RAM;
+    // a lazy record store is needed before this can run there.
+    #[cfg(target_os = "vita")]
+    {
+        use std::io::Read;
+        let mut data = Vec::new();
+        let mut file = file;
+        file.read_to_end(&mut data)?;
+        Ok(Bytes::from(data))
+    }
 }
 
 fn parse_header(r: &Record) -> Result<PluginHeader, EsmError> {

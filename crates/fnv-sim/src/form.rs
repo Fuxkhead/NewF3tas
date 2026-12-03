@@ -40,7 +40,7 @@ impl Hasher for FastFormIdHasher {
 /// [`HashMap`] keyed by [`FormId`] with [`FastFormIdHasher`].
 pub type FormMap<V> = HashMap<FormId, V, BuildHasherDefault<FastFormIdHasher>>;
 
-#[derive(Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
+#[derive(fnv_snap::Snap, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct FormId(pub u32);
 
 impl FormId {

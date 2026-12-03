@@ -192,7 +192,7 @@ impl Default for Attacker {
 }
 
 /// The target's values.
-#[derive(Debug, Clone, Default, Serialize)]
+#[derive(fnv_snap::Snap, Debug, Clone, Default, Serialize)]
 pub struct Target {
     pub dt: f32,
     /// Damage resistance in percent (most New Vegas armour has 0).

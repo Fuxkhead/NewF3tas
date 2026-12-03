@@ -3,7 +3,7 @@
 /// What a trait holds. A trait is a number and a string at once in the original
 /// [documented: AddTraitToTile, "trait are both types at the same time"]; here it holds
 /// one of the three and reads as the other on demand.
-#[derive(Clone, Debug)]
+#[derive(fnv_snap::Snap, Clone, Debug)]
 pub enum Value {
     Num(f64),
     Str(String),

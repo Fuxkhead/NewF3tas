@@ -8,7 +8,7 @@ const MAX_REQUESTS: usize = 16;
 const MAX_PIXELS: u64 = 8 * 1024 * 1024;
 const MAX_EDGE: f64 = 2048.0;
 
-#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[derive(fnv_snap::Snap, Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct Target {
     pub reference: FormId,
     pub block: String,

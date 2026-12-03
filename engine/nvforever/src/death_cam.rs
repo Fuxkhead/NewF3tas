@@ -220,6 +220,16 @@ pub fn black_at(t: f32) -> f32 {
     smoothstep((t - FADE_DELAY) / FADE_SECONDS)
 }
 
+/// What skips the death camera `t` real seconds after the death (the Skip Death Camera
+/// tweak, its switch on): the hotkey pressed (named), or an attack once `attack_after`
+/// seconds have passed (0: never). Nothing once the camera is at its end.
+pub fn skip_by(t: f32, attack_after: f32, hotkey: Option<&'static str>, attack: bool) -> Option<&'static str> {
+    if t >= SKIPPED {
+        return None;
+    }
+    hotkey.or_else(|| (attack && attack_after > 0.0 && t >= attack_after).then_some("attack"))
+}
+
 /// Co-op, revived `t` real seconds ago with the screen `from` black: as black for
 /// [`REVIVED_HOLD`], then back over [`REVIVED_FADE`].
 pub fn revived_black(from: f32, t: f32) -> f32 {
@@ -241,7 +251,7 @@ pub(crate) fn watch(
     mut cam: ResMut<DeathCam>,
     mut scale: Option<ResMut<ClockScale>>,
     actor_world: Option<Res<crate::actors::ActorWorld>>,
-    (keys, mouse, tweaks): (Res<ButtonInput<KeyCode>>, Res<ButtonInput<MouseButton>>, Option<Res<nvf_play::tweaks::TweakSettings>>),
+    (keys, input, tweaks): (Res<ButtonInput<KeyCode>>, nvf_play::bindings::ControlInput, Option<Res<nvf_play::tweaks::TweakSettings>>),
 ) {
     let player = FormId::PLAYER_REF.0;
     let dead = nvf_play::combat::is_dead(script.as_deref(), player);
@@ -289,13 +299,20 @@ pub(crate) fn watch(
                     info!("death camera: the body is on the ground {:.1} s after the death ({:.1} s of game time)", d.real, d.game);
                 }
             }
-            // The player's Skip Death Camera tweak: Left Alt, or an attack once its wait is
-            // over, goes straight to the end: the screen black, the clock at full speed
-            // [design: docs/design/tweaks.md].
+            // The player's Skip Death Camera tweak: Left Alt (on a controller, Activate), or
+            // an attack once its wait is over, goes straight to the end: the screen black,
+            // the clock at full speed [design: docs/design/tweaks.md].
             if let Some(t) = tweaks.as_deref().filter(|t| t.skip_death_cam) {
-                let attack = t.skip_death_cam_attack > 0.0 && d.real >= t.skip_death_cam_attack && mouse.just_pressed(MouseButton::Left);
-                if d.real < SKIPPED && (keys.just_pressed(KeyCode::AltLeft) || attack) {
-                    info!("death camera: skipped {:.1} s after the death ({}, tweak)", d.real, if attack { "attack" } else { "Left Alt" });
+                use nvf_play::bindings::Control;
+                let hotkey = if keys.just_pressed(KeyCode::AltLeft) {
+                    Some("Left Alt")
+                } else if input.controller() && input.just_pressed(Control::Activate) {
+                    Some("Activate on the controller")
+                } else {
+                    None
+                };
+                if let Some(how) = skip_by(d.real, t.skip_death_cam_attack, hotkey, input.just_pressed(Control::Use)) {
+                    info!("death camera: skipped {:.1} s after the death ({how}, tweak)", d.real);
                     d.real = SKIPPED;
                 }
             }
@@ -513,6 +530,20 @@ mod tests {
         assert!(revived_black(1.0, REVIVED_HOLD + REVIVED_FADE / 2.0) < 1.0);
         assert_eq!(revived_black(1.0, REVIVED_HOLD + REVIVED_FADE), 0.0);
         assert_eq!(revived_black(0.4, 0.0), 0.4);
+    }
+
+    #[test]
+    fn the_skip_takes_the_hotkey_at_once_and_an_attack_after_its_wait() {
+        // The hotkey (Left Alt, or Activate on a controller) at any time before the end.
+        assert_eq!(skip_by(0.0, 0.0, Some("Left Alt"), false), Some("Left Alt"));
+        assert_eq!(skip_by(1.0, 5.0, Some("Activate on the controller"), true), Some("Activate on the controller"));
+        // An attack only after its wait, and never with a wait of 0.
+        assert_eq!(skip_by(2.9, 3.0, None, true), None);
+        assert_eq!(skip_by(3.0, 3.0, None, true), Some("attack"));
+        assert_eq!(skip_by(30.0, 0.0, None, true), None);
+        assert_eq!(skip_by(5.0, 3.0, None, false), None);
+        // Nothing to skip once the camera is at its end.
+        assert_eq!(skip_by(SKIPPED, 3.0, Some("Left Alt"), true), None);
     }
 
     #[test]

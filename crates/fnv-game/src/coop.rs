@@ -565,6 +565,8 @@ impl crate::game::GameSnapshot {
         // a guest saved inside the Sierra Madre has its items back at the way out.
         self.coop_checked = now.coop_checked.clone();
         self.coop_checkpoint_gear = now.coop_checkpoint_gear.clone();
+        // The hotkeys name items of the inventory taken above, so they go with it [design].
+        self.hotkeys = now.hotkeys;
         // The player's effects as they are now, numbered after this game's own.
         self.effects.retain(|e| e.target != p);
         let mut next = self.next_effect.max(now.next_effect);

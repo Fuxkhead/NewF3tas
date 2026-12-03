@@ -79,7 +79,7 @@ impl Ctx<'_> {
 }
 
 /// A weapon mod slot (WMI1–3 with the matching DNAM effect and values).
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, serde::Deserialize)]
 pub struct WeaponMod {
     pub slot: u8,
     /// The IMOD item.
@@ -91,7 +91,7 @@ pub struct WeaponMod {
 }
 
 /// WEAP: `DATA`, `DNAM`, `CRDT` and the forms the weapon names.
-#[derive(Debug, Clone, Default, Serialize)]
+#[derive(Debug, Clone, Default, Serialize, serde::Deserialize)]
 pub struct WeaponStats {
     pub edid: Option<String>,
     pub name: Option<String>,
@@ -227,7 +227,7 @@ pub struct WeaponStats {
 }
 
 /// AMMO.
-#[derive(Debug, Clone, Default, Serialize)]
+#[derive(Debug, Clone, Default, Serialize, serde::Deserialize)]
 pub struct AmmoStats {
     pub edid: Option<String>,
     pub name: Option<String>,
@@ -248,7 +248,7 @@ pub struct AmmoStats {
 }
 
 /// AMEF.
-#[derive(Debug, Clone, Default, Serialize)]
+#[derive(Debug, Clone, Default, Serialize, serde::Deserialize)]
 pub struct AmmoEffect {
     pub edid: Option<String>,
     pub name: Option<String>,
@@ -284,7 +284,7 @@ impl AmmoEffect {
 }
 
 /// PROJ.
-#[derive(Debug, Clone, Default, Serialize)]
+#[derive(Debug, Clone, Default, Serialize, serde::Deserialize)]
 pub struct ProjectileStats {
     pub edid: Option<String>,
     pub name: Option<String>,
@@ -512,7 +512,7 @@ impl ProjectileStats {
 }
 
 /// EXPL.
-#[derive(Debug, Clone, Default, Serialize)]
+#[derive(Debug, Clone, Default, Serialize, serde::Deserialize)]
 pub struct ExplosionStats {
     pub edid: Option<String>,
     pub name: Option<String>,
@@ -534,7 +534,7 @@ pub struct ExplosionStats {
 }
 
 /// One part of a BPTD.
-#[derive(Debug, Clone, Default, Serialize)]
+#[derive(Debug, Clone, Default, Serialize, serde::Deserialize)]
 pub struct BodyPart {
     pub name: Option<String>,
     /// The bone the part hangs from.
@@ -621,7 +621,7 @@ impl BodyPart {
 }
 
 /// A body part's kind (from its BodyLocation), for hit volume sizes and flinches.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, serde::Deserialize)]
 pub enum Limb {
     Head,
     Torso,
@@ -632,7 +632,7 @@ pub enum Limb {
 
 /// One model of a DEBR: the chance it appears and its file [documented: GECK wiki Debris;
 /// observed layout: a percentage byte, the path ended by NUL, a collision byte].
-#[derive(Debug, Clone, PartialEq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, serde::Deserialize)]
 pub struct DebrisModel {
     pub percent: u8,
     pub model: String,
@@ -650,7 +650,7 @@ impl DebrisModel {
 }
 
 /// BPTD.
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, serde::Deserialize)]
 pub struct BodyPartData {
     pub edid: Option<String>,
     pub model: Option<String>,
@@ -659,7 +659,7 @@ pub struct BodyPartData {
 }
 
 /// ARMO: what protects (combat step C5).
-#[derive(Debug, Clone, Default, Serialize)]
+#[derive(Debug, Clone, Default, Serialize, serde::Deserialize)]
 pub struct ArmorStats {
     pub edid: Option<String>,
     pub name: Option<String>,
@@ -714,7 +714,7 @@ impl ArmorOverride {
 }
 
 /// One effect of an ENCH or SPEL (EFID + EFIT, then its conditions).
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, serde::Deserialize)]
 pub struct EffectItem {
     /// The MGEF base effect.
     pub base: Option<FormId>,
@@ -728,7 +728,7 @@ pub struct EffectItem {
 }
 
 /// ENCH (object effect) or SPEL (actor effect).
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, serde::Deserialize)]
 pub struct EffectForm {
     pub sig: String,
     pub edid: Option<String>,
@@ -740,7 +740,7 @@ pub struct EffectForm {
 }
 
 /// The records a shot follows, resolved for one weapon and ammo.
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, serde::Deserialize)]
 pub struct ShotChain {
     pub weapon: FormId,
     /// The ammo the weapon accepts (NAM0 itself, or the AMMO entries of its FLST).
