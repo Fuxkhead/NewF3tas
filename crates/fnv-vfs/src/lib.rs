@@ -634,6 +634,13 @@ impl Vfs {
         self.index.contains_key(&normalize(path))
     }
 
+    /// [`Vfs::exists`] without noting the path read: for a caller that probes many guessed
+    /// paths under one folder and notes that folder's listing once
+    /// (`fnv_util::reads::list`), which a file added or removed there changes as well.
+    pub fn exists_unnoted(&self, path: &str) -> bool {
+        self.index.contains_key(&normalize(path))
+    }
+
     /// Which source provides `path`: an archive name, or `"loose"`.
     pub fn source_of(&self, path: &str) -> Option<&str> {
         fnv_util::reads::asset(path);
