@@ -120,6 +120,8 @@ pub const LOW_STEP_SECONDS: f32 = 0.5;
 /// What the process levels did, for the engine's summary.
 #[derive(Debug, Clone, Default, Serialize)]
 pub struct ProcessStats {
+    /// Walks planned in a later update than asked ([`crate::AiConfig::max_plans_per_update`]).
+    pub plans_deferred: usize,
     /// Actors that left the high process, and came back to it.
     pub left: usize,
     pub came_back: usize,
