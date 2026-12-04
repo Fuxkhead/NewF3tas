@@ -1781,10 +1781,25 @@ impl Fos {
             c.bar()?;
             vars.push((idx & 0x7FFF_FFFF, value));
         }
+        let trail = c.p;
         if c.vsval()? != 0 {
-            return err("non-empty trailing ref list in script extra");
+            // A modded item's script (2026-12-03, a heavily modded level-90 save: ammunition
+            // stacks with an item script) writes `01 | 8 bytes |` here: a count byte and that
+            // many 8-byte entries, each followed by a bar [observed in that save; what the
+            // entries mean is not known and they are not used].
+            c.p = trail;
+            let n = c.u8()?;
+            c.bar()?;
+            if n == 0 || n > 64 {
+                return err("non-empty trailing ref list in script extra");
+            }
+            for _ in 0..n {
+                c.take(8)?;
+                c.bar()?;
+            }
+        } else {
+            c.bar()?;
         }
-        c.bar()?;
         let init_flag = c.u8()?;
         if init_flag > 1 {
             return err(format!("unexpected script extra init flag {init_flag:#04x}"));
@@ -3642,11 +3657,57 @@ impl Fos {
 
     /// Shared bar-delimited inventory item-list parser used by the player record (§6.4),
     /// non-player actors, and container `REFR` records (§6.2).
+    ///
+    /// An item whose extra data this reader does not know (a mod's item script with a
+    /// non-empty trailing list, 2026-12-03, a heavily modded level-90 save) no longer loses
+    /// the whole list: the reader looks a little further on for the next item that reads
+    /// (a known form, its bars where they belong) and goes on from there, that item alone
+    /// left out [design: fail-soft resync; no field of the unknown data is guessed].
     fn parse_item_list(&self, c: &mut Cur<'_>) -> Result<Vec<FosItem>, FosError> {
         let n = c.vsval()?;
         c.bar()?;
+        let (items, end) = self.items_from(c.clone(), n, 3)?;
+        c.p = end;
+        Ok(items)
+    }
+
+    /// `n` items from `c`, resyncing past an unreadable one at most `retries` times;
+    /// the items and where the list ends.
+    fn items_from(&self, mut c: Cur<'_>, n: u32, retries: u8) -> Result<(Vec<FosItem>, usize), FosError> {
+        /// How far on the next item is looked for (bytes).
+        const RESYNC_SPAN: usize = 4096;
         let mut items = Vec::new();
-        for _ in 0..n {
+        for i in 0..n {
+            let start = c.p;
+            match self.parse_item(&mut c) {
+                Ok(it) => items.push(it),
+                Err(e) => {
+                    let left = n - i - 1;
+                    if retries == 0 || left == 0 {
+                        return Err(e);
+                    }
+                    let last = (start + RESYNC_SPAN).min(c.b.len());
+                    for p in start + 1..last {
+                        let mut t = Cur::new(c.b, p);
+                        let Ok(r) = t.ref3() else { continue };
+                        if !matches!(self.reference(r), Ok(Some(_))) || t.bar().is_err() {
+                            continue;
+                        }
+                        if let Ok((more, end)) = self.items_from(Cur::new(c.b, p), left, retries - 1) {
+                            items.extend(more);
+                            return Ok((items, end));
+                        }
+                    }
+                    return Err(e);
+                }
+            }
+        }
+        Ok((items, c.p))
+    }
+
+    /// One inventory entry: the item, its count, its extra-data lists.
+    fn parse_item(&self, c: &mut Cur<'_>) -> Result<FosItem, FosError> {
+        {
             let item = self.reference(c.ref3()?).ok().flatten();
             c.bar()?;
             let count = c.i32()?;
@@ -3776,9 +3837,8 @@ impl Fos {
                 }
                 entries.push(entry);
             }
-            items.push(FosItem { item, count, worn, condition, owner, weapon_mods, hotkey, ammo, entries });
+            Ok(FosItem { item, count, worn, condition, owner, weapon_mods, hotkey, ammo, entries })
         }
-        Ok(items)
     }
 }
 

@@ -64,6 +64,7 @@ pub fn user_language(acf: &str) -> Option<String> {
     None
 }
 
+#[derive(fnv_snap::Snap)]
 enum Token {
     Open,
     Close,

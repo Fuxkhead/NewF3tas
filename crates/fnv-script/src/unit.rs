@@ -12,7 +12,7 @@ use serde_json::Value;
 use std::collections::BTreeMap;
 
 /// The script type in `SCHR` [documented: xEdit].
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[derive(fnv_snap::Snap, Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ScriptKind {
     Object,
@@ -22,7 +22,7 @@ pub enum ScriptKind {
 }
 
 /// Local variable type in `SLSD` [documented: xEdit].
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(fnv_snap::Snap, Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum VarType {
     Int,
@@ -30,7 +30,7 @@ pub enum VarType {
     Other(String),
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(fnv_snap::Snap, Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct VarDecl {
     pub index: u32,
     pub name: String,
@@ -38,7 +38,7 @@ pub struct VarDecl {
 }
 
 /// One entry of the reference list, in order (index 1 is the first).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[derive(fnv_snap::Snap, Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(tag = "slot", content = "value", rename_all = "snake_case")]
 pub enum RefSlot {
     /// `SCRO`: a form, as a load-order (global) FormID.
@@ -50,7 +50,7 @@ pub enum RefSlot {
 }
 
 /// Where a unit lives. FormIDs are load-order (global) FormIDs.
-#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize)]
+#[derive(fnv_snap::Snap, Debug, Clone, PartialEq, Eq, Hash, Serialize)]
 #[serde(tag = "owner", rename_all = "snake_case")]
 pub enum UnitOwner {
     /// A standalone `SCPT` record.
@@ -73,7 +73,7 @@ pub enum UnitOwner {
     Other { sig: String, form: u32, ordinal: u32 },
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize)]
+#[derive(fnv_snap::Snap, Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum PackageEvent {
     Begin,
@@ -134,7 +134,7 @@ impl UnitOwner {
 }
 
 /// The `SCHR` counters, kept for checks (docs/spec-notes/scripts.md §1.2).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize)]
+#[derive(fnv_snap::Snap, Debug, Clone, Copy, PartialEq, Eq, Default, Serialize)]
 pub struct Header {
     pub ref_count: u32,
     pub compiled_size: u32,
@@ -143,7 +143,7 @@ pub struct Header {
 }
 
 /// One compiled script with everything it needs to be decoded and run.
-#[derive(Debug, Clone, PartialEq, Serialize)]
+#[derive(fnv_snap::Snap, Debug, Clone, PartialEq, Serialize)]
 pub struct ScriptUnit {
     /// Plugin file the unit was read from.
     pub plugin: String,
@@ -183,7 +183,7 @@ impl ScriptUnit {
 }
 
 /// Anomalies met while reading units, counted by kind with a few samples each.
-#[derive(Debug, Default, Clone, Serialize)]
+#[derive(fnv_snap::Snap, Debug, Default, Clone, Serialize)]
 pub struct ReadIssues {
     pub counts: BTreeMap<String, u64>,
     pub samples: BTreeMap<String, Vec<String>>,

@@ -203,14 +203,17 @@ fn slot_mask_and_general_flags_drive_equip_clashes_power_armor_class_speed_playa
     assert_eq!(num(&mut g, "player.GetEquipped TestGlasses"), 1.0, "non-overlapping slots stay equipped together");
 
     // 2) Armor class (SetArmorClass <-> SetEquipmentBipedMask <-> worn_armor_class / body_armor / armor_speed_mult / jury_kind).
+    assert_eq!(num(&mut g, "player.GetArmorRatingUpperBody"), 0.0, "nothing on the upper body");
     q(&mut g, "player.AddItem TestArmorA 1\nplayer.EquipItem TestArmorA");
     assert_eq!(worn_armor_class(&g.world, FormId::PLAYER_REF), ArmorClass::Light);
+    assert_eq!(num(&mut g, "player.GetArmorRatingUpperBody"), 1.0, "light");
     assert_eq!(g.body_armor(FormId::PLAYER_REF), Some((10.0, ArmorClass::Light)));
     let light_speed = g.armor_speed_mult(FormId::PLAYER_REF);
     assert_eq!(g.jury_kind(FormId(ARMOR_A)), Some(JuryKind::Armor { class: 0, place: ArmorPlace::Body }));
 
     q(&mut g, "SetArmorClass TestArmorA 3");
     assert_eq!(worn_armor_class(&g.world, FormId::PLAYER_REF), ArmorClass::Heavy);
+    assert_eq!(num(&mut g, "player.GetArmorRatingUpperBody"), 2.0, "heavy");
     assert_eq!(g.body_armor(FormId::PLAYER_REF), Some((10.0, ArmorClass::Heavy)));
     assert!(g.armor_speed_mult(FormId::PLAYER_REF) < light_speed, "heavy armor slows movement");
     assert_eq!(g.jury_kind(FormId(ARMOR_A)), Some(JuryKind::Armor { class: 2, place: ArmorPlace::Body }));
@@ -219,12 +222,14 @@ fn slot_mask_and_general_flags_drive_equip_clashes_power_armor_class_speed_playa
     // Switch to Medium via SetEquipmentBipedMask (bit 3 = 8).
     q(&mut g, "SetEquipmentBipedMask 8 TestArmorA");
     assert_eq!(worn_armor_class(&g.world, FormId::PLAYER_REF), ArmorClass::Medium);
+    assert_eq!(num(&mut g, "player.GetArmorRatingUpperBody"), 2.0, "medium");
     assert_eq!(g.body_armor(FormId::PLAYER_REF), Some((10.0, ArmorClass::Medium)));
     assert_eq!(g.jury_kind(FormId(ARMOR_A)), Some(JuryKind::Armor { class: 1, place: ArmorPlace::Body }));
 
     // Moving torso armor off Upper Body clears detection::body_armor until moved back.
     q(&mut g, &format!("SetEquipmentSlotsMask {SLOT_HAT} TestArmorA"));
     assert_eq!(g.body_armor(FormId::PLAYER_REF), None);
+    assert_eq!(num(&mut g, "player.GetArmorRatingUpperBody"), 0.0, "off the upper body");
     q(&mut g, &format!("SetEquipmentSlotsMask {SLOT_UPPER_BODY} TestArmorA"));
     assert_eq!(g.body_armor(FormId::PLAYER_REF), Some((10.0, ArmorClass::Medium)));
 

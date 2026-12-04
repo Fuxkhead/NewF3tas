@@ -73,6 +73,11 @@ pub struct Input {
     /// `script run` uses the plugins on its command line and ignores this.
     #[serde(default)]
     pub plugins: Vec<String>,
+    /// Answer the message boxes that ask nothing (one button or none) as a player would,
+    /// for a chain run over a longer load order than its `plugins`: the other add-ons' and
+    /// packs' "loaded" boxes then come mid-chain (`GameConfig::answer_ok_boxes`).
+    #[serde(default)]
+    pub answer_ok_boxes: bool,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -2389,6 +2394,7 @@ fn run_as(
         trace_locals: input.trace_locals,
         seed: input.seed,
         modal_message_boxes: modal,
+        answer_ok_boxes: input.answer_ok_boxes,
         ..GameConfig::default()
     };
     let mut g = Game::new(data, world, cfg);

@@ -23,7 +23,7 @@ unnamed_called = 1
 assigned = 0
 implementable = 0
 needs_system = 0
-no_op = 5
+no_op = 7
 
 # History (moved from scenarios.toml, 2026-10-19; the newest last):
 # Karma and crime (claude/karma-crime) implemented six
@@ -114,3 +114,5 @@ no_op = 5
 # claude/swinging-traps implemented trapUpdate (1 call, traps.md §4): 1 -> 0 stubs, 1 -> 0 calls.
 # #3615 registered GetIsObjectType (1 condition use, the last unregistered function the masters
 # use) and seven more base-game functions; GetVampire is a no-op: unhandled_used 1 -> 0, no_op 4 -> 5.
+# 2026-12-02 registered vanilla condition functions only mods
+# use (functions::conditions_rest); IsTorchOut and GetDialogueEmotionValue are no-ops: no_op 5 -> 7.

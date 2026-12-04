@@ -23,7 +23,7 @@ pub const STAGE_FAIL: u8 = 0x02;
 /// a delay of 0 ran every 5.0 s, `L5.quest.delay_zero`; docs/spec-notes/layer5-captures.md §3].
 pub const DEFAULT_QUEST_DELAY: f64 = 5.0;
 
-#[derive(Debug, Clone, Default)]
+#[derive(fnv_snap::Snap, Debug, Clone, Default)]
 pub struct StageEntry {
     pub flags: u8,
     pub conditions: Vec<Condition>,
@@ -35,7 +35,7 @@ pub struct StageEntry {
 
 /// An objective's target (`QSTA` and the `CTDA` items after it): marked on the map while
 /// the objective is shown and its conditions pass (`crate::quest_targets`).
-#[derive(Debug, Clone, Default)]
+#[derive(fnv_snap::Snap, Debug, Clone, Default)]
 pub struct Target {
     pub target: Option<FormId>,
     /// "Compass Marker Ignores Locks" (`QSTA` flags bit 0) [documented: xEdit
@@ -44,14 +44,14 @@ pub struct Target {
     pub conditions: Vec<Condition>,
 }
 
-#[derive(Debug, Clone, Default)]
+#[derive(fnv_snap::Snap, Debug, Clone, Default)]
 pub struct Objective {
     pub index: i32,
     pub text: Option<String>,
     pub targets: Vec<Target>,
 }
 
-#[derive(Debug, Clone)]
+#[derive(fnv_snap::Snap, Debug, Clone)]
 pub struct QuestDef {
     pub form: FormId,
     pub edid: Option<String>,

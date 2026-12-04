@@ -135,12 +135,19 @@ impl<'a> LoadOrder<'a> {
 
     /// The winning (last-loaded) definition of a global FormID.
     pub fn winner(&self, global: u32) -> Option<(&'a Plugin, &'a Record)> {
-        let d = *self.index.get(&global)?.last()?;
+        let Some(d) = self.index.get(&global).and_then(|v| v.last()).copied() else {
+            fnv_util::reads::miss_form(global);
+            return None;
+        };
         Some((&self.plugins[d.plugin as usize], self.records[d.plugin as usize][d.ordinal as usize]))
     }
 
     pub fn exists(&self, global: u32) -> bool {
-        self.index.contains_key(&global)
+        let found = self.index.contains_key(&global);
+        if !found {
+            fnv_util::reads::miss_form(global);
+        }
+        found
     }
 
     pub fn master_map(&self, pi: usize) -> &[u8] {

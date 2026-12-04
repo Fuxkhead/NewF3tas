@@ -6,7 +6,10 @@ edition.workspace = true
 license.workspace = true
 
 [dependencies]
+fnv-snap = { path = "../fnv-snap" }
 fnv-bsa = { path = "../fnv-bsa" }
+# What the cooker reads, for re-cooking only what a mod changed (fnv_util::reads).
+fnv-util = { path = "../fnv-util" }
 thiserror.workspace = true
 tracing = "0.1"
 

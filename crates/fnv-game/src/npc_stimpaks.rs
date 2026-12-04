@@ -114,6 +114,18 @@ impl Game<'_> {
         (fa::actor_value(self, actor, crate::actor_values::HEALTH).unwrap_or(max), max)
     }
 
+    /// `actor`'s actor value `code` now (an engine reading the player's skills, as New
+    /// Vitas's barter screen does).
+    pub fn actor_value_now(&mut self, actor: FormId, code: u16) -> f64 {
+        fa::actor_value(self, actor, code).unwrap_or(0.0)
+    }
+
+    /// A game setting's number, its default when the load order sets none (an engine's
+    /// screens: the barter prices).
+    pub fn setting_number(&self, name: &str, default: f64) -> f64 {
+        crate::combat::setting(self, name, default)
+    }
+
     /// Whether `actor` is using a stimpak now (the combat AI holds its fire).
     pub fn using_stimpak(&self, actor: FormId) -> bool {
         self.npc_stimpaks.using.contains_key(&actor)

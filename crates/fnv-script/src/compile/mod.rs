@@ -62,7 +62,7 @@ pub struct Seed<'a> {
     pub unknown_calls: bool,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(fnv_snap::Snap, Debug, Clone, PartialEq, Eq)]
 pub struct Diag {
     /// 1-based source line; 0 for the unit as a whole.
     pub line: usize,
@@ -73,7 +73,7 @@ pub struct Diag {
     pub detail: String,
 }
 
-#[derive(Debug, Clone, PartialEq)]
+#[derive(fnv_snap::Snap, Debug, Clone, PartialEq)]
 pub struct Compiled {
     pub bytes: Vec<u8>,
     pub variables: Vec<VarDecl>,

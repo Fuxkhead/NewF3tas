@@ -80,7 +80,7 @@ pub fn global(lo: &LoadOrder, pi: usize, local: u32) -> Result<Option<FormId>, u
 
 /// Anomalies met while loading, counted by kind with a few samples each. Nothing is
 /// dropped silently (spec section 7): every skipped or defaulted value lands here.
-#[derive(Debug, Default, Clone)]
+#[derive(fnv_snap::Snap, Debug, Default, Clone)]
 pub struct Issues {
     counts: BTreeMap<String, u64>,
     samples: BTreeMap<String, Vec<String>>,

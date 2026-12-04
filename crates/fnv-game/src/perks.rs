@@ -172,7 +172,7 @@ pub const HEAVY_WEAPON_WEIGHT: f32 = 10.0;
 
 /// What one entry does to the value, its parameters resolved for this use (an actor
 /// value read, a range rolled).
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(fnv_snap::Snap, Debug, Clone, Copy, PartialEq)]
 pub enum Op {
     Set(f64),
     Add(f64),

@@ -10,7 +10,7 @@ use serde::Serialize;
 use serde_json::Value as Json;
 
 /// PKDT package type [documented: xEdit wbPackageTypeEnum; packages.md §1].
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Default)]
+#[derive(fnv_snap::Snap, Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Default)]
 #[serde(rename_all = "snake_case")]
 pub enum PackageType {
     Find,
@@ -272,7 +272,7 @@ pub mod type_flags {
 
 /// Where a package happens (PLDT, PLD2) [documented: xEdit wbPxDTLocationDecider;
 /// GECK wiki, Category:Packages "Standard Location"].
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[derive(fnv_snap::Snap, Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(tag = "kind", content = "form", rename_all = "snake_case")]
 pub enum LocationKind {
     /// Near a placed reference (`None`: the stored FormID is no form of the load order).
@@ -294,7 +294,7 @@ pub enum LocationKind {
     Other(i64),
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[derive(fnv_snap::Snap, Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 pub struct Location {
     #[serde(flatten)]
     pub kind: LocationKind,
@@ -303,7 +303,7 @@ pub struct Location {
 }
 
 /// What a package acts on (PTDT, PTD2) [documented: xEdit PACK PTDT].
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[derive(fnv_snap::Snap, Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(tag = "kind", content = "form", rename_all = "snake_case")]
 pub enum TargetKind {
     /// A placed reference; `0x00000014` is the player [observed: 511 targets of the
@@ -317,7 +317,7 @@ pub enum TargetKind {
     Other(i64),
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[derive(fnv_snap::Snap, Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 pub struct Target {
     #[serde(flatten)]
     pub kind: TargetKind,
@@ -366,7 +366,7 @@ pub fn object_type_name(code: u32) -> Option<&'static str> {
 }
 
 /// When a package may run (PSDT) [documented: xEdit PACK PSDT; packages.md §1].
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[derive(fnv_snap::Snap, Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 pub struct Schedule {
     /// −1 any, 0–11 January–December, 12–15 spring, summer, autumn, winter.
     pub month: i8,
@@ -495,7 +495,7 @@ pub enum PackageCheck {
 
 /// A package's idle collection (IDLF, IDLC, IDLT, IDLA) [documented: xEdit
 /// wbIdleAnimation; GECK wiki, Idle Collection].
-#[derive(Debug, Clone, PartialEq, Serialize, Default)]
+#[derive(fnv_snap::Snap, Debug, Clone, PartialEq, Serialize, Default)]
 pub struct IdleCollection {
     pub run_in_sequence: bool,
     pub do_once: bool,
@@ -506,7 +506,7 @@ pub struct IdleCollection {
 }
 
 /// Use Weapon fire pattern (PKW3) [documented: xEdit PACK PKW3].
-#[derive(Debug, Clone, Copy, PartialEq, Serialize, Default)]
+#[derive(fnv_snap::Snap, Debug, Clone, Copy, PartialEq, Serialize, Default)]
 pub struct UseWeapon {
     pub always_hit: bool,
     pub do_no_damage: bool,
@@ -523,7 +523,7 @@ pub struct UseWeapon {
 }
 
 /// Dialogue package data (PKDD) [documented: xEdit PACK PKDD].
-#[derive(Debug, Clone, Copy, PartialEq, Serialize, Default)]
+#[derive(fnv_snap::Snap, Debug, Clone, Copy, PartialEq, Serialize, Default)]
 pub struct DialogueData {
     pub fov: f32,
     pub topic: Option<FormId>,
@@ -535,14 +535,14 @@ pub struct DialogueData {
 
 /// What a package plays and says at begin, end or change (after POBA, POEA, POCA); the
 /// result scripts are in [`crate::GameData::packages`].
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Default)]
+#[derive(fnv_snap::Snap, Debug, Clone, Copy, PartialEq, Eq, Serialize, Default)]
 pub struct PackageEventData {
     pub idle: Option<FormId>,
     pub topic: Option<FormId>,
 }
 
 /// One AI package.
-#[derive(Debug, Clone, PartialEq, Serialize, Default)]
+#[derive(fnv_snap::Snap, Debug, Clone, PartialEq, Serialize, Default)]
 pub struct PackageDef {
     pub ty: PackageType,
     /// General flags ([`flags`]).

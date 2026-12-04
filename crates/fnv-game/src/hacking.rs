@@ -240,7 +240,7 @@ impl Word {
 }
 
 /// What lies under one character of the dump.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(fnv_snap::Snap, Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Target {
     /// A word still in the dump (index into [`Puzzle::words`]).
     Word(usize),

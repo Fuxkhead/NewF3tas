@@ -18,7 +18,7 @@ use crate::inventory::Extra;
 use crate::settings::{unhex, Setting};
 
 /// Kinds of form that can sit in an inventory.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize)]
+#[derive(fnv_snap::Snap, Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ItemKind {
     Weapon,
@@ -60,7 +60,7 @@ impl ItemKind {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize)]
+#[derive(fnv_snap::Snap, Debug, Clone, PartialEq, Serialize)]
 pub struct Item {
     pub kind: ItemKind,
     /// `None` when the schema has no layout for this record type's value yet.
@@ -194,7 +194,7 @@ pub struct Item {
 
 /// A weapon's WEAP fields that its damage per second and its use by an actor depend on
 /// [documented: xEdit wbDefinitionsFNV.pas WEAP DNAM, NAM0].
-#[derive(Debug, Clone, Copy, Default, PartialEq)]
+#[derive(fnv_snap::Snap, Debug, Clone, Copy, Default, PartialEq)]
 pub struct WeaponTraits {
     /// DNAM Skill as an actor value code, Barter 32 … Unarmed 45 (`None` for none).
     pub skill: Option<u16>,
@@ -259,7 +259,7 @@ impl Item {
 }
 
 /// The weight class of a piece of armour.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize)]
+#[derive(fnv_snap::Snap, Debug, Clone, Copy, PartialEq, Eq, Default, Serialize)]
 pub enum ArmorClass {
     #[default]
     Light,
@@ -270,7 +270,7 @@ pub enum ArmorClass {
 /// The name `schemas/fnv` gives the quest-item bit in `header_flags`.
 pub const QUEST_ITEM_FLAG: &str = "Quest Item";
 
-#[derive(Debug, Clone, Copy, PartialEq, Serialize)]
+#[derive(fnv_snap::Snap, Debug, Clone, Copy, PartialEq, Serialize)]
 pub struct Entry {
     pub item: FormId,
     pub count: i32,
@@ -285,14 +285,14 @@ impl Entry {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize)]
+#[derive(fnv_snap::Snap, Debug, Clone, PartialEq, Serialize)]
 pub struct Container {
     pub respawns: bool,
     /// CNTO entries in record order; an entry may name a leveled item list.
     pub entries: Vec<Entry>,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize)]
+#[derive(fnv_snap::Snap, Debug, Clone, PartialEq, Serialize)]
 pub struct ActorBase {
     /// Items the actor carries (CNTO), like a container's.
     pub entries: Vec<Entry>,
@@ -300,13 +300,13 @@ pub struct ActorBase {
     pub attributes: Option<[u8; 7]>,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize)]
+#[derive(fnv_snap::Snap, Debug, Clone, PartialEq, Serialize)]
 pub struct Door {
     pub automatic: bool,
     pub minimal_use: bool,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Serialize, serde::Deserialize)]
+#[derive(fnv_snap::Snap, Debug, Clone, Copy, PartialEq, Serialize, serde::Deserialize)]
 pub struct LeveledEntry {
     pub level: u16,
     pub item: FormId,
@@ -318,7 +318,7 @@ pub struct LeveledEntry {
     pub condition: Option<f32>,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize)]
+#[derive(fnv_snap::Snap, Debug, Clone, PartialEq, Serialize)]
 pub struct LeveledList {
     pub chance_none: u8,
     /// Flag "Calculate from all levels <= player's level".
@@ -333,7 +333,7 @@ pub struct LeveledList {
     pub entries: Vec<LeveledEntry>,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize)]
+#[derive(fnv_snap::Snap, Debug, Clone, PartialEq, Serialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum BaseData {
     Item(Item),
@@ -351,7 +351,7 @@ pub enum BaseData {
     Projectile { item: Option<FormId>, can_be_disabled: bool },
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize)]
+#[derive(fnv_snap::Snap, Debug, Clone, PartialEq, Serialize)]
 pub struct BaseForm {
     pub id: FormId,
     #[serde(serialize_with = "ser_sig")]
@@ -386,7 +386,7 @@ pub const OTHER_SIGS: &[&[u8; 4]] = &[b"GLOB", b"GMST", b"ECZN"];
 
 /// An encounter zone (ECZN DATA) [documented: xEdit wbDefinitionsFNV.pas ECZN; GECK wiki
 /// GetZoneFlag bits]: docs/spec-notes/encounter-zones.md §1.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize)]
+#[derive(fnv_snap::Snap, Debug, Clone, Copy, Default, PartialEq, Eq, Serialize)]
 pub struct ZoneDef {
     pub owner: Option<FormId>,
     pub rank: i8,
@@ -403,7 +403,7 @@ pub const BASE_SIGS: &[&[u8; 4]] = &[
     b"CMNY", b"CONT", b"DOOR", b"ACTI", b"TACT", b"FURN", b"NPC_", b"CREA", b"LVLI", b"PROJ", b"TERM",
 ];
 
-#[derive(Default)]
+#[derive(fnv_snap::Snap, Default)]
 pub struct FormStore {
     pub bases: BTreeMap<FormId, BaseForm>,
     /// Signature of the winning record of every global FormID.

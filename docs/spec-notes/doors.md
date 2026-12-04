@@ -122,7 +122,7 @@ Design: docs/design/navmesh.md §6.1 (doors and actors following paths). Code:
 4. Whether NPCs wait for the open animation to finish in the original game (NVForever's
    followers do, by owner decision 2026-10-09).
 
-## 4. Later: solid again only once the space is clear (not built; to test)
+## 4. Solid again only once the space is clear (built 2026-12-02; the original's way unchecked)
 
 A swinging door's moving parts are not solid (§2), and they become solid again the
 moment the sequence ends. An actor standing where the leaf comes to rest (in the doorway
@@ -140,6 +140,18 @@ door blocks once the character has stepped out; the same for a character standin
 the open leaf lands; a door with nobody near is solid on the first frame at rest. Open
 question for captures: what the original game does when a door closes on an actor (stops,
 reopens, pushes, passes through).
+
+Built (2026-12-02) [design: the owner's request above]: `fnv_phys::Queries::keyframed_character_overlaps`
+places each collider of a reference's keyframed bodies where its body stands now (the
+pose `pose_ref_object` set, not the collider's cached one) and lists the characters
+whose controller shape it overlaps; the engine's `pose_doors` (`engine/nvf-play/src/phys.rs`)
+keeps a door at rest non-solid while that list is not empty and asks only while the
+door is at rest and not yet solid. Hit volumes and ragdolls do not count, only the
+character controllers. Tests: `fnv-phys` `tests/synthetic.rs`
+`a_door_stays_open_to_a_character_standing_where_it_comes_to_rest` (closing on a
+character: not pushed, the door blocks once it has stepped out, a door with nobody near
+is solid at once) and `a_door_leaf_posed_open_onto_a_character_finds_it_at_once` (the
+open leaf's rest pose). The question for captures stands.
 
 ## 5. NPCs at scripted doors (built 2026-10-25, `fnv_game::npc_doors`)
 

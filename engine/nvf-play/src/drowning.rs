@@ -26,7 +26,6 @@
 //!   `drowning: head above water …`, `drowning: <n> damage …` and
 //!   `drowning: sound NPCHumanDrowning`.
 
-use crate::activate::HudMessage;
 use crate::combat::{CombatStats, HitFeedback};
 use crate::phys::PhysState;
 use crate::player::Player;
@@ -101,7 +100,6 @@ fn breathe(
     mut sim: ResMut<SimState>,
     mut script: Option<ResMut<ScriptState>>,
     mut stats: ResMut<CombatStats>,
-    mut hud: Option<ResMut<HudMessage>>,
     mut pb: ResMut<PlayerBreath>,
     (sfx, mut sounds, mut gasp): (Option<Res<Sfx>>, MessageWriter<PlaySound>, Local<Option<Option<FormId>>>),
 ) {
@@ -187,10 +185,8 @@ fn breathe(
         stats.player_damage += r.dealt as f32;
         info!("drowning: {hit:.1} damage, health {:.0}/{:.0}{}", r.health, r.max_health, if r.immune { " (immune)" } else if r.died { ", dead" } else { "" });
         if r.died {
+            // No message on the screen: the original shows none [the owner, 2026-12-02].
             stats.player_died = true;
-            if let Some(h) = hud.as_deref_mut() {
-                h.show("You are dead.".to_string());
-            }
         }
     }
 }

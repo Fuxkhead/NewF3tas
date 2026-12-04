@@ -712,8 +712,8 @@ pub(crate) fn call(g: &mut Game, ctx: &RunCtx, name: &str, subject: Option<FormI
             yes(locked.iter().zip(which).any(|(l, w)| *l && w))
         }
         // [documented: GetHotkeyItem; SetHotkeyItem, an item the player carries;
-        // ClearHotkey] hotkeys 1–8 [hypothesis: NVForever has no hotkey wheel yet; these
-        // keep the table].
+        // ClearHotkey] hotkeys 1–8, the table an engine's hotkey menu reads and writes too;
+        // saved with the game (`GameSnapshot::hotkeys`).
         "gethotkeyitem" | "sethotkeyitem" | "clearhotkey" => {
             let Some(k) = usize::try_from(num(args, 0, 0.0) as i64 - 1).ok().filter(|&k| k < 8) else { return Some(Ok(zero)) };
             match name {

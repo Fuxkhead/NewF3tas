@@ -61,7 +61,7 @@ use std::collections::HashMap;
 pub const RESIST_CAP: f64 = 85.0;
 
 /// One radiation marker.
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(fnv_snap::Snap, Debug, Clone, Copy, PartialEq)]
 pub struct RadMarker {
     pub id: FormId,
     pub pos: [f32; 3],

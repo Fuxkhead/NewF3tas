@@ -5,7 +5,7 @@ use crate::value::Value;
 use crate::xml::{Element, Node};
 
 /// Which tile an operator reads from: its `src` attribute (menu-xml.md §4.2).
-#[derive(Clone, Debug, PartialEq)]
+#[derive(fnv_snap::Snap, Clone, Debug, PartialEq)]
 pub enum Src {
     /// `me()`: the tile the trait is on.
     Me,
@@ -61,7 +61,7 @@ impl Src {
 }
 
 /// What an operator works with.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(fnv_snap::Snap, Clone, Debug, PartialEq)]
 pub enum Arg {
     /// Nothing written: `<floor/>`.
     None,
@@ -74,7 +74,7 @@ pub enum Arg {
     Seq(Vec<Op>),
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(fnv_snap::Snap, Clone, Copy, Debug, PartialEq, Eq)]
 pub enum OpKind {
     Copy,
     Add,
@@ -164,7 +164,7 @@ impl OpKind {
     }
 }
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(fnv_snap::Snap, Clone, Debug, PartialEq)]
 pub struct Op {
     pub kind: OpKind,
     pub arg: Arg,

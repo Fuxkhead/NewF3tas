@@ -65,7 +65,7 @@ pub const HIT_KNOCKDOWN: u32 = 2;
 pub const HIT_CRIPPLE: u32 = 3;
 
 /// One challenge record.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(fnv_snap::Snap, Debug, Clone, PartialEq)]
 pub struct ChallengeDef {
     pub form: FormId,
     /// DATA type ([`kind`]); −1 for a code the schema does not name.

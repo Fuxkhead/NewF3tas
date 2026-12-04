@@ -21,7 +21,7 @@ pub use jip::{JIP_NAMES, JIP_VERSION};
 /// A script value. Numbers are kept as `f64` [observed: float variables keep
 /// 16777217, 0.1 and 3000000000.5 exactly, so they are not single precision;
 /// docs/spec-notes/scripts.md §4.1]. A reference is a load-order FormID; 0 is "none".
-#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[derive(fnv_snap::Snap, Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Value {
     Num(f64),
@@ -99,7 +99,7 @@ pub fn literal(text: &str, value: f64) -> f64 {
 }
 
 /// A function argument after evaluation.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(fnv_snap::Snap, Debug, Clone, PartialEq)]
 pub enum ArgValue {
     /// A tagged value: an integer or float literal, a reference list entry, a variable.
     Value(Value),

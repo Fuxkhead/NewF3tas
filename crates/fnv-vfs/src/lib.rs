@@ -178,7 +178,7 @@ pub fn normal_map_beside(texture: &str) -> Option<String> {
     Some(format!("{}_n{}", &texture[..dot], &texture[dot..]))
 }
 
-#[derive(Debug, Clone, Copy)]
+#[derive(fnv_snap::Snap, Debug, Clone, Copy)]
 enum Location {
     Archive { archive: usize, folder: usize, file: usize },
     Loose,
@@ -630,11 +630,13 @@ impl Vfs {
     }
 
     pub fn exists(&self, path: &str) -> bool {
+        fnv_util::reads::asset(path);
         self.index.contains_key(&normalize(path))
     }
 
     /// Which source provides `path`: an archive name, or `"loose"`.
     pub fn source_of(&self, path: &str) -> Option<&str> {
+        fnv_util::reads::asset(path);
         match self.index.get(&normalize(path))? {
             Location::Archive { archive, .. } => Some(&self.archives[*archive].0),
             Location::Loose => Some("loose"),
@@ -644,6 +646,7 @@ impl Vfs {
     /// The file on disk of a loose `path` (for reading a large file as a stream); `None`
     /// when no source has it or an archive does.
     pub fn loose_path(&self, path: &str) -> Option<PathBuf> {
+        fnv_util::reads::asset(path);
         let key = normalize(path);
         match self.index.get(&key)? {
             Location::Loose => Some(self.loose[&key].clone()),
@@ -653,12 +656,14 @@ impl Vfs {
 
     /// Decoded contents of `path`, or `None` when no source has it.
     pub fn read(&self, path: &str) -> Option<std::io::Result<Vec<u8>>> {
+        fnv_util::reads::asset(path);
         let key = normalize(path);
         Some(self.read_at(&key, *self.index.get(&key)?))
     }
 
     /// Read up to `limit` decoded bytes from the winning source for `path`.
     pub fn read_prefix(&self, path: &str, limit: usize) -> Result<Vec<u8>, VfsError> {
+        fnv_util::reads::asset(path);
         let key = normalize(path);
         let at = self.index.get(&key).ok_or_else(|| {
             VfsError::Io(PathBuf::from(path), io::ErrorKind::NotFound.into())
@@ -689,6 +694,7 @@ impl Vfs {
     /// replaces it; `None` when no archive has it. Menu files are compared with the
     /// copy a loose replacement hides (docs/design/ui-tile-tree.md, #975).
     pub fn read_archived(&self, path: &str) -> Option<std::io::Result<Vec<u8>>> {
+        fnv_util::reads::asset(path);
         let key = normalize(path);
         let at = match *self.index.get(&key)? {
             Location::Loose => *self.under_loose.get(&key)?,
@@ -731,6 +737,7 @@ impl Vfs {
     /// `FileTooLarge` that names the path and the size. In [`read_stats`] an archived file
     /// counts once its stored bytes are read, a loose one when it is read whole.
     pub fn read_at_most(&self, path: &str, stored: usize, contents: usize) -> Option<std::io::Result<Vec<u8>>> {
+        fnv_util::reads::asset(path);
         let key = normalize(path);
         Some(match *self.index.get(&key)? {
             Location::Loose => self.read_loose_at_most(&key, stored.min(contents)),
@@ -773,6 +780,7 @@ impl Vfs {
     /// the index, so a folder made of several mods' files lists them all without walking the
     /// folders on disk.
     pub fn loose_paths_under(&self, folder: &str) -> Vec<String> {
+        fnv_util::reads::list(folder);
         let mut pre = normalize(folder);
         if !pre.is_empty() && !pre.ends_with('\\') {
             pre.push('\\');
@@ -789,6 +797,7 @@ impl Vfs {
 
     /// Every path (normalised) for which `pred` holds, sorted.
     pub fn paths(&self, pred: impl Fn(&str) -> bool) -> Vec<String> {
+        fnv_util::reads::list("*");
         let mut v: Vec<String> = self.index.keys().filter(|k| pred(k)).cloned().collect();
         v.sort();
         v

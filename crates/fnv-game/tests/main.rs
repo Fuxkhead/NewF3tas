@@ -51,6 +51,7 @@ mod effect_updates;
 mod experience;
 mod explosion_overrides;
 mod extra_camera;
+mod hotkeys_saved;
 mod player_source_commands;
 mod pipboy_mode;
 mod extender_conditions;
