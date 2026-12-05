@@ -4,7 +4,11 @@ vibecoded
 
 New Vitas is an open-source, clean-room port of **Fallout: New Vegas** for **PlayStation Vita**. It uses NVForever’s game simulation and format readers with a Vita engine and renderer written in Rust. The Windows cooker prepares the data from your own PC copy of the game.
 
-**Start here.** Download `newvitas-v0.2.0b.vpk` and `nvvcooker.v0.2.0.zip` from the v0.2.0 release. Cook the base game on Windows, copy the result to the Vita, and install the VPK. [Get New Vitas v0.2.0](https://github.com/elpepi21/NVForever/releases/tag/v0.2.0)
+## Downloads
+
+For v0.3.0 you need `newvitasv0.3.0b.vpk` for the Vita and `nvvcooker.v0.3.0.zip` for Windows. Start with the base-game cook, then add mod profiles or import a PC save once the game runs. [New Vitas v0.3.0](https://github.com/elpepi21/NVForever/releases/tag/v0.3.0)
+
+**Upgrading from an older version?** The v0.3.0 cooker requires a one-time full recook. See [Update an existing installation](#update-an-existing-installation).
 
 ## What you need
 
@@ -50,7 +54,11 @@ Install the New Vitas VPK in VitaShell and launch it from the Vita home screen. 
 
 ## Update an existing installation
 
-Each release lists the files it requires. For a VPK-only fix, install the updated VPK in VitaShell. If a release requires new data, run its cooker against your existing output folder and transfer the verified result. The first run with the v0.2.0 cooker may rebuild the full data set. Base-game saves are stored separately in `ux0:data/newvitas/saves/`.
+1. Extract the v0.3.0 cooker and run it against your existing PC output folder. Use `--out` if that folder is elsewhere. Let the full cook finish and verify.
+2. Transfer the updated `cooked` data to `ux0:data/newvitas/cooked/`. Rebuild and transfer any mod profiles you plan to use with this release.
+3. Install `newvitasv0.3.0b.vpk` with VitaShell.
+
+Your base-game saves are stored separately in `ux0:data/newvitas/saves/`. Mod profiles keep their own saves. After this full recook, the cooker can skip unaffected steps in future updates. Files with identical contents keep their timestamps so USB transfer can skip them.
 
 ## Mod profiles
 
@@ -80,7 +88,7 @@ To convert on PC, open PowerShell in the cooker folder and replace the example s
 .\nvv-fosimport.exe "C:\Path\To\Your Save.fos" ".\cooked"
 ```
 
-Copy the generated slot from `saves` on the PC to `ux0:data/newvitas/saves/`. If you try a modded save, check the conversion report for omitted items, quests, and other records.
+Copy the generated slot from `saves` on the PC to `ux0:data/newvitas/saves/`. If you try a modded save, check the conversion report for omitted items, quests, and other records. If NPCs only offered “Goodbye” in a previously imported save, re-import the original `.fos` with the v0.3.0 cooker data.
 
 ## Troubleshooting
 
@@ -107,7 +115,7 @@ New Vitas includes quest and dialogue simulation, V.A.T.S., first- and third-per
 | Triangle | Jump in the world or drop the selected item in the Pip-Boy. |
 | Rear touchpad | Tap to enter V.A.T.S. |
 
-Menus support the front touchscreen. In the world, hold your finger on loose objects or ragdolls to grab them.
+Menus support the front touchscreen. In the world, hold your finger on loose objects or ragdolls to grab them. New Vitas also supports a separate control layout and optional vibration on supported DualShock setups.
 
 ## Source and credits
 
