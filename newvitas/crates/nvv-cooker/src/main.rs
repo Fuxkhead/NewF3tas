@@ -1,5 +1,5 @@
 //! nvv-cooker: makes New Vitas's cooked data from the player's own copy of Fallout: New Vegas
-//! (Steam, GOG or the Epic Games Store), for copying to the Vita's `ux0:data/newvitas/cooked`. It finds the game,
+//! (Steam, GOG or the Epic Games Store), for copying to the Vita's `ux0:data/newf3tas/cooked`. It finds the game,
 //! picks the load order from the plugins there, and runs every cook step in order (the list in
 //! `steps.txt`, built in; the tools are the executables next to this one). The game's files are
 //! only read. A finished step is not run again: a cook cut short goes on where it stopped.
@@ -24,7 +24,7 @@
 //! Mods: `--profile Name --mods A.esp,B.esm` cooks a mod profile, the game with those plugins
 //! loaded after its own (masters first, then in the order given), with the Data folder's loose
 //! files over the archives as in the game. It goes to `profiles/<Name>/cooked` next to the
-//! cooker (copied to the Vita as `ux0:data/newvitas/profiles/<Name>/cooked`), a whole cook of
+//! cooker (copied to the Vita as `ux0:data/newf3tas/profiles/<Name>/cooked`), a whole cook of
 //! its own, and the Vita picks it in its Mods screen. Only mods made of data and assets work:
 //! nothing that needs NVSE, JIP or other script extenders, nor ENB.
 //!
@@ -310,8 +310,8 @@ mods {}
     };
     if !copied {
         match &profile {
-            Some(p) => println!("Copy the folder {} to the Vita as ux0:data/newvitas/profiles/{p}/cooked", out.display()),
-            None => println!("Copy the folder {} to the Vita as ux0:data/newvitas/cooked", out.display()),
+            Some(p) => println!("Copy the folder {} to the Vita as ux0:data/newf3tas/profiles/{p}/cooked", out.display()),
+            None => println!("Copy the folder {} to the Vita as ux0:data/newf3tas/cooked", out.display()),
         }
         println!("(VitaShell: USB or FTP; leave out its _work folder; or run the cooker again with the Vita connected and --copy).");
     }
@@ -463,7 +463,7 @@ fn vita_cards() -> Vec<String> {
             let r = PathBuf::from(format!("{d}\\"));
             r.join("id.dat").is_file() && r.join("app").is_dir() && r.join("data").is_dir()
         })
-        .map(|d| (!PathBuf::from(format!("{d}\\data\\newvitas")).is_dir(), d))
+        .map(|d| (!PathBuf::from(format!("{d}\\data\\newf3tas")).is_dir(), d))
         .collect();
     found.sort();
     found.into_iter().map(|(_, d)| d).collect()
@@ -520,8 +520,8 @@ fn card_to_copy(given: Option<String>, copy: bool, never: bool) -> Option<String
 /// work folder, the loose models, clips and parts the packs hold, nor backups and logs.
 fn copy_to_card(out: &Path, card: &str, profile: Option<&str>) -> bool {
     let dest = match profile {
-        Some(p) => format!("{card}\\data\\newvitas\\profiles\\{p}\\cooked"),
-        None => format!("{card}\\data\\newvitas\\cooked"),
+        Some(p) => format!("{card}\\data\\newf3tas\\profiles\\{p}\\cooked"),
+        None => format!("{card}\\data\\newf3tas\\cooked"),
     };
     println!("\nCopying to the Vita: {dest} (only what changed; the first time takes a while) ...");
     let actors = out.join("actors");

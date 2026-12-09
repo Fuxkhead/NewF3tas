@@ -1556,8 +1556,14 @@ impl ActorSet {
         // seconds on entering Goodsprings, 2026-11-30).
         let mut reads = 0;
         for o in animated.iter().filter(|o| o.shown && o.place == place) {
-            let d = o.world.w_axis.truncate().distance(camera);
-            if d > ACTOR_DISTANCE {
+            let origin = o.world.w_axis.truncate();
+            let d = origin.distance(camera);
+            // Their parts swing about the origin, out of their rest pose's sphere: the sphere
+            // that holds every pose is about the origin, as wide as the rest pose reaches
+            // from it (the Rivet City bridge, swung 90 degrees, went in and out of sight
+            // while the player stood on it, 2026-12-09). Its size, once the model is read.
+            let reach = self.models.get(&o.model).and_then(|m| m.as_ref()).map_or(0.0, |m| (m.center.length() + m.radius) * o.world.x_axis.truncate().length());
+            if d - reach > ACTOR_DISTANCE {
                 continue;
             }
             if !self.skeletons.contains_key(&o.skeleton) {
@@ -1567,12 +1573,13 @@ impl ActorSet {
                 reads += 1;
             }
             let (Some(sk), Some(m)) = (self.skeleton(&o.skeleton), self.model(r, &o.model, spawn)) else { continue };
-            let rad = m.radius * o.world.x_axis.truncate().length();
+            let scale = o.world.x_axis.truncate().length();
+            let rad = m.radius * scale;
             if (rad < SMALL_RADIUS && d > SMALL_DISTANCE) || (rad < BIG_RADIUS && d > LOOSE_DISTANCE) {
                 continue;
             }
-            let c = o.world.transform_point3(m.center);
-            if !planes.iter().all(|pl| pl.truncate().dot(c) + pl.w >= -rad * pl.truncate().length()) {
+            let reach = (m.center.length() + m.radius) * scale;
+            if !planes.iter().all(|pl| pl.truncate().dot(origin) + pl.w >= -reach * pl.truncate().length()) {
                 continue;
             }
             let world = self.object_pose(&sk, o, Some(spawn)).unwrap_or_else(|| compose(&sk, &sk.bind_local));

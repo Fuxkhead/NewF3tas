@@ -1,8 +1,9 @@
 # Builds New Vitas's cooker and the tools it runs (Windows, release) and gathers them, with
 # NVForever's schemas, in dist\newvitas-cooker\: the folder a player unzips and runs
 # nvv-cooker.exe from. Nothing of the game goes in it (the tools read the player's own copy).
-# Usage: powershell -File package-cooker.ps1 [-Out dist\newvitas-cooker]
-param([string]$Out = "dist\newvitas-cooker")
+# Usage: powershell -File package-cooker.ps1 [-Out dist\newf3tas-cooker]
+# Also zips it as dist\NewF3tas-cooker.zip, for a release.
+param([string]$Out = "dist\newf3tas-cooker")
 
 $ErrorActionPreference = "Stop"
 $root = Split-Path -Parent $MyInvocation.MyCommand.Path
@@ -51,7 +52,26 @@ Copy-Item "..\nvforever\schemas\script" "$Out\schemas\script" -Recurse
 # GPL-3.0 (New Vitas links NVForever, GPL-3.0): the licence's text goes with the tools.
 if (Test-Path "LICENSE") { Copy-Item "LICENSE" $Out } else { Copy-Item "..\nvforever\LICENSE" "$Out\LICENSE.txt" }
 @"
-New Vitas cooker
+NewF3tas cooker (New Vitas for Tale of Two Wastelands)
+
+TALE OF TWO WASTELANDS (what NewF3tas is for)
+T1. On the PC, install Fallout 3 GOTY and Fallout: New Vegas Ultimate (all add-ons of
+    both), run each game's launcher once, then run the TTW installer from
+    https://taleoftwowastelands.com. Install it the way TTW's own guide says (into a Mod
+    Organizer 2 mod folder, or any empty output folder).
+T2. Make one folder holding both games' files for the cooker. The easy and safe way:
+    copy your whole Fallout New Vegas folder somewhere else (e.g. C:\Games\FNV-TTW),
+    then copy EVERYTHING the TTW installer made (Fallout3.esm, Anchorage.esm, ThePitt.esm,
+    BrokenSteel.esm, PointLookout.esm, Zeta.esm, TaleOfTwoWastelands.esm, YUPTTW.esm and
+    all the .bsa files) into that copy's Data folder. The cooker only reads it, so your
+    real game and MO2 setup stay untouched. Needs about 30 GB for the copy; it can be
+    deleted after cooking.
+T3. Run cook-ttw.bat and give it that folder (or drag the folder onto cook-ttw.bat).
+    It cooks into profiles\TTW\cooked here. Hours; run it again to resume if it stops.
+T4. Copy profiles\TTW\cooked (without its _work folder) to the Vita as
+        ux0:data/newf3tas/profiles/TTW/cooked
+    and install NewF3tas.vpk. It boots straight into TTW. The plain New Vegas cook
+    (steps 1-2 below) is not needed for TTW.
 
 Makes the data New Vitas needs on the PS Vita from YOUR OWN copy of Fallout: New Vegas
 (Steam, GOG or Epic Games). Nothing of the game comes with New Vitas; the data you make is
@@ -72,7 +92,7 @@ for your own use only: do not share it. The tools need nothing else installed.
    (next to the "cooked" folder). Without it the hints are written as words.
    The intro film is not made by the cooker; the game starts without it.
 2. Copy the "cooked" folder (without its _work folder) to the Vita as
-       ux0:data/newvitas/cooked
+       ux0:data/newf3tas/cooked
    With the Vita connected (VitaShell: SELECT for USB, ux0:) the cooker offers to copy it
    at the end (only what changed); --card E: copies to that drive, --no-copy never.
 3. PS Vita prerequisites:
@@ -82,14 +102,15 @@ for your own use only: do not share it. The tools need nothing else installed.
    - Recommended kernel plugins under *KERNEL in ur0:tai/config.txt:
        * DMR.skprx (unlocks up to 381 MiB main RAM for the full Mojave + game.snap)
        * CapUnlocker.skprx (unlocks the 4th CPU core for streaming and audio)
-4. Install newvitas.vpk with VitaShell and play.
+4. Install NewF3tas.vpk with VitaShell and play. It starts in Tale of Two Wastelands when
+   ux0:data/newf3tas/profiles/TTW/cooked is there (the TTW cook, step 2 with --profile TTW).
 
 nvv-cooker.exe --list shows the steps; --from <step> / --only <step> run them again.
 
 Bringing a save of the original (vanilla + add-ons; not one made with mods) to the Vita:
     nvv-fosimport.exe "<Documents>\My Games\FalloutNV\Saves\Save 12 ... .fos" cooked
 It writes a new numbered slot in the "saves" folder next to "cooked"; copy that slot's
-folder to ux0:data/newvitas/saves/. The original save is only read.
+folder to ux0:data/newf3tas/saves/. The original save is only read.
 Translations: a Russian copy (its *_lang.esp plugins and fonts) and a simplified Chinese
 translation are found by themselves (the cooker says "Text: windows-1251" or "windows-936");
 --code-page 1251 or --code-page 936 names it when it guesses wrong. For Chinese, the
@@ -99,8 +120,44 @@ mod profile: --profile Chinese --mods <its .esp>.
 Overclocking the Vita (e.g. PSVshell) is up to you: it raises heat and wear.
 
 New Vitas and these tools are free software under the GNU GPL version 3 (LICENSE.txt); they
-use NVForever (GPL-3.0). The source code: https://github.com/elpepi21/NVForever/tree/newvitas-source
+use NVForever (GPL-3.0). NewF3tas is New Vitas with Tale of Two Wastelands fixes; its source code:
+https://github.com/Fuxkhead/NVforeverTTW (New Vitas: https://github.com/elpepi21/NVForever/tree/newvitas-source)
 New Vitas is not made by or affiliated with Bethesda Softworks or Microsoft.
 "@ | Set-Content "$Out\README.txt" -Encoding UTF8
 $size = (Get-ChildItem $Out -Recurse -File | Measure-Object Length -Sum).Sum / 1MB
 Write-Host ("Cooker in {0} ({1:N0} MiB)" -f (Resolve-Path $Out), $size)
+# Tale of Two Wastelands in one go: asks for the game's folder, cooks the TTW profile.
+@"
+@echo off
+rem Cooks Tale of Two Wastelands for NewF3tas (the TTW profile).
+rem The folder given must hold New Vegas (FalloutNV.esm) AND the TTW files copied into it
+rem (Fallout3.esm, TaleOfTwoWastelands.esm and their .bsa archives): see README.txt.
+cd /d "%~dp0"
+set "GAME=%~1"
+if "%GAME%"=="" set /p GAME=Fallout New Vegas folder with TTW copied into its Data folder: 
+set "GAME=%GAME:"=%"
+set "DATA=%GAME%"
+if exist "%GAME%\Data\FalloutNV.esm" set "DATA=%GAME%\Data"
+if not exist "%DATA%\FalloutNV.esm" (
+  echo FalloutNV.esm is not in "%GAME%" or its Data folder.
+  pause
+  exit /b 1
+)
+if not exist "%DATA%\TaleOfTwoWastelands.esm" (
+  echo TaleOfTwoWastelands.esm is not in "%DATA%".
+  echo Copy the TTW installer's output into this Data folder first (README.txt, step T2^).
+  pause
+  exit /b 1
+)
+set "MODS=Fallout3.esm,Anchorage.esm,ThePitt.esm,BrokenSteel.esm,PointLookout.esm,Zeta.esm,TaleOfTwoWastelands.esm"
+if exist "%DATA%\YUPTTW.esm" set "MODS=%MODS%,YUPTTW.esm"
+nvv-cooker.exe --game "%DATA%" --profile TTW --mods %MODS% %2 %3 %4 %5 %6 %7 %8 %9
+echo.
+echo Copy profiles\TTW\cooked (without _work) to the Vita as ux0:data/newf3tas/profiles/TTW/cooked
+pause
+"@ | Set-Content "$Out\cook-ttw.bat" -Encoding ASCII
+# The release's download: the folder zipped (NewF3tas-cooker.zip next to it).
+$zip = Join-Path (Split-Path -Parent (Resolve-Path $Out)) "NewF3tas-cooker.zip"
+if (Test-Path $zip) { Remove-Item $zip -Force }
+Compress-Archive -Path "$Out\*" -DestinationPath $zip
+Write-Host ("Zipped as {0} ({1:N0} MiB)" -f $zip, ((Get-Item $zip).Length / 1MB))

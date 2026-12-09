@@ -106,7 +106,9 @@ impl ObjectDriver {
         self.near_in -= dt;
         if self.near_in <= 0.0 {
             self.near_in = NEAR_EVERY;
-            let near: Vec<usize> = self.in_place.iter().copied().filter(|&i| self.worlds[i].w_axis.truncate().distance(ear) < NEAR_REACH).collect();
+            // From the origin, plus how far the model reaches from it (a long swinging part,
+            // the Rivet City bridge, is far from its pivot).
+            let near: Vec<usize> = self.in_place.iter().copied().filter(|&i| self.worlds[i].w_axis.truncate().distance(ear) < NEAR_REACH + self.reach(i)).collect();
             if near != self.here {
                 for &i in near.iter().filter(|i| !self.here.contains(i)) {
                     let r = self.objs.objs[i].form_id;
@@ -188,6 +190,22 @@ impl ObjectDriver {
             sound.scripted(s, Some(at), ear, forward);
         }
         log
+    }
+
+    /// How far object `i`'s model reaches from its origin (its rest bounds' farthest
+    /// corner, scaled).
+    fn reach(&self, i: usize) -> f32 {
+        let o = &self.objs.objs[i];
+        let m = &self.objs.models[o.model];
+        let mut reach = 0.0f32;
+        for x in [m.min[0], m.max[0]] {
+            for y in [m.min[1], m.max[1]] {
+                for z in [m.min[2], m.max[2]] {
+                    reach = reach.max(Vec3::new(x, y, z).length());
+                }
+            }
+        }
+        reach * o.scale
     }
 
     fn label(&self, i: usize) -> String {
@@ -272,15 +290,7 @@ impl ObjectDriver {
             // pose's, and a part swung out leaves them (the Rivet City bridge's walkway,
             // swung 90 degrees about its pivot, was 5,000 units from the bounds' middle
             // while the player stood on it: never solid, device log 2026-12-09).
-            let mut reach = 0.0f32;
-            for x in [m.min[0], m.max[0]] {
-                for y in [m.min[1], m.max[1]] {
-                    for z in [m.min[2], m.max[2]] {
-                        reach = reach.max(Vec3::new(x, y, z).length());
-                    }
-                }
-            }
-            let reach = reach * o.scale;
+            let reach = self.reach(i);
             let origin = self.worlds[i].w_axis.truncate();
             if origin.distance(feet) > SOLID_NEAR + reach {
                 continue;

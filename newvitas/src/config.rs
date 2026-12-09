@@ -72,12 +72,12 @@ pub const BOOT_SELFTESTS: bool = false;
 pub const EXPECTED_ARM_MHZ: i32 = 500;
 pub const EXPECTED_GPU_MHZ: i32 = 222;
 
-pub const DATA_DIR: &str = "ux0:data/newvitas";
-pub const LOG_FILE: &str = "ux0:data/newvitas/log.txt";
+pub const DATA_DIR: &str = "ux0:data/newf3tas";
+pub const LOG_FILE: &str = "ux0:data/newf3tas/log.txt";
 /// Where the user's own game files go on the memory card.
-pub const GAME_DATA_DIR: &str = "ux0:data/newvitas/Data";
+pub const GAME_DATA_DIR: &str = "ux0:data/newf3tas/Data";
 /// The ESM store's saved index (rebuilt when a plugin's size or date changes).
-pub const ESM_INDEX_FILE: &str = "ux0:data/newvitas/cache/esm-index.bin";
+pub const ESM_INDEX_FILE: &str = "ux0:data/newf3tas/cache/esm-index.bin";
 /// Bytes of decompressed records the ESM store keeps between reads (LRU).
 pub const RECORD_CACHE: usize = 8 * MIB as usize;
 /// NVForever's NIF block layouts, shipped inside the VPK.
@@ -95,16 +95,16 @@ pub const LOD_RADIUS: i32 = 2;
 pub const LOD_UPLOAD_BUDGET_MS: f32 = 2.0;
 /// Cooked cells and textures from `nvv-cook` (copy the PC's `cooked` folder here): the plain
 /// game's. A mod profile has a whole cook of its own (see [`cooked_dir`]).
-pub const BASE_COOKED_DIR: &str = "ux0:data/newvitas/cooked";
+pub const BASE_COOKED_DIR: &str = "ux0:data/newf3tas/cooked";
 /// The mod profiles: `profiles/<name>/cooked` each (`nvv-cooker --profile <name> --mods ...`),
 /// and the saves played with it in `profiles/<name>/saves`.
-pub const PROFILES_DIR: &str = "ux0:data/newvitas/profiles";
+pub const PROFILES_DIR: &str = "ux0:data/newf3tas/profiles";
 /// The original game's saves (`.fos`, with their `.nvse` co-saves) put here from the PC are
 /// offered by the main menu's IMPORT; they are only read.
-pub const IMPORT_DIR: &str = "ux0:data/newvitas/import";
+pub const IMPORT_DIR: &str = "ux0:data/newf3tas/import";
 /// The profile played: its name on the first line; none (or a profile no longer on the card)
 /// is the plain game.
-pub const PROFILE_FILE: &str = "ux0:data/newvitas/profile.txt";
+pub const PROFILE_FILE: &str = "ux0:data/newf3tas/profile.txt";
 
 static ACTIVE_PROFILE: std::sync::OnceLock<Option<String>> = std::sync::OnceLock::new();
 
@@ -113,11 +113,25 @@ fn is_cook(dir: &std::path::Path) -> bool {
     dir.join("game.snap").is_file() || dir.join("cells").is_dir()
 }
 
+/// The profile NewF3tas starts in when none was chosen: Tale of Two Wastelands, when its
+/// cook is on the card (`profiles/TTW/cooked`).
+pub const DEFAULT_PROFILE: &str = "TTW";
+/// What [`PROFILE_FILE`] says for the plain game chosen in the menu (so the default does
+/// not come back).
+const PLAIN_GAME: &str = "none";
+
 /// The mod profile played this run (read once from [`PROFILE_FILE`]), None for the plain game.
+/// No file: [`DEFAULT_PROFILE`] if it is cooked, else the plain game.
 pub fn active_profile() -> Option<&'static str> {
     ACTIVE_PROFILE
         .get_or_init(|| {
-            let name = std::fs::read_to_string(PROFILE_FILE).ok()?.lines().next()?.trim().to_string();
+            let name = match std::fs::read_to_string(PROFILE_FILE) {
+                Ok(text) => text.lines().next()?.trim().to_string(),
+                Err(_) => DEFAULT_PROFILE.to_string(),
+            };
+            if name.eq_ignore_ascii_case(PLAIN_GAME) {
+                return None;
+            }
             let ok = !name.is_empty() && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_');
             (ok && is_cook(&std::path::Path::new(PROFILES_DIR).join(&name).join("cooked"))).then_some(name)
         })
@@ -169,10 +183,8 @@ pub fn choose_profile(profile: Option<&str>) -> std::io::Result<()> {
     match profile {
         Some(p) => std::fs::write(PROFILE_FILE, format!("{p}
 ")),
-        None => match std::fs::remove_file(PROFILE_FILE) {
-            Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e),
-            _ => Ok(()),
-        },
+        // Said, not left out: without the file the game starts in [`DEFAULT_PROFILE`].
+        None => std::fs::write(PROFILE_FILE, format!("{PLAIN_GAME}\n")),
     }
 }
 /// Small objects (bounding radius under 150 units) are drawn only this close; medium ones

@@ -73,6 +73,12 @@ const LOCAL_BELOW_INSIDE: f32 = 500.0;
 /// weapon-scopes.md §4].
 const NIGHT_SCOPE_ISFX: u32 = 0x0008_CD8C;
 
+/// Seconds an NPC pair's "would attack" answer is kept by the NPC sight round.
+const NPC_SIGHT_KEEP: f32 = 8.0;
+
+/// Below this much free in vitaGL's VRAM pool, indoors, the outside's cells are freed.
+const INSIDE_VRAM_LOW: usize = 12 * 1024 * 1024;
+
 /// Night-vision scope colour grade, used only when the cooked modifiers lack NightScopeISFX.
 const NIGHT_VISION_GRADE: [f32; 12] = [
     0.06, 0.25, 0.04,
@@ -399,6 +405,9 @@ pub struct World {
     detect_measured_at: f32,
     /// The round has settled (`GameLayer::detection_settle`); a new one may begin.
     detect_settled: bool,
+    /// NVForever's "would a attack b" for the pairs the NPC sight round asked, with when:
+    /// asked again after NPC_SIGHT_KEEP seconds.
+    would_fight: HashMap<(u32, u32), (bool, f32)>,
     /// Actors the game created (`crate::gamespawns`): the template each base is cooked as
     /// (its index in the actors), the slot each created reference was given, the slots
     /// free again, seconds to the next look, and the bases with no template (told once).
@@ -941,6 +950,8 @@ pub struct World {
     discover_in: f32,
     /// Periodic CDRAM / actor model trim timer and last observed unloaded-cell count.
     trim_timer: f32,
+    /// Seconds since the VRAM pool was last checked inside an interior.
+    inside_vram_check: f32,
     scene_unloaded_seen: usize,
     /// Cached indices in `actors.placed` currently in `self.here()`, invalidated on place or count changes.
     actors_here: Option<(Place, usize, Vec<usize>)>,
@@ -1710,6 +1721,7 @@ pub fn load() -> Option<World> {
         detect_log: Vec::new(),
         detect_measured_at: -100.0,
         detect_settled: true,
+        would_fight: HashMap::new(),
         spawn_templates: HashMap::new(),
         props: crate::gamespawns::read_props(Path::new(config::cooked_dir())),
         prop_objects: Vec::new(),
@@ -2172,6 +2184,7 @@ pub fn load() -> Option<World> {
         },
         discover_in: 0.0,
         trim_timer: 0.0,
+        inside_vram_check: 0.0,
         scene_unloaded_seen: 0,
         actors_here: None,
         block: 0.0,
@@ -3844,6 +3857,36 @@ impl World {
         }
         // The hand-made green only without the game's NightScopeISFX (applied with the modifiers).
         let nv_scope = self.active_scope() == Some(true) && self.imads.effect_of(NIGHT_SCOPE_ISFX, 0.0).is_none();
+        // Indoors the outside's cells and LOD stay on the GPU for a quick way out; when the
+        // VRAM pool runs low they go (2026-12-09: Rivet City's market with the ship's cells
+        // behind it left ~6 MiB of the pool, and the picture broke into flat colours and
+        // stretched polygons). Streamed in again on the way out.
+        if self.inside.is_some() {
+            self.inside_vram_check += real_dt;
+            if self.inside_vram_check >= 2.0 {
+                self.inside_vram_check = 0.0;
+                let free = crate::mem::vram_free();
+                if free > 0 && free < INSIDE_VRAM_LOW {
+                    if let Loaded::Streamed(w, lod) = &mut self.scene {
+                        let held = w.stats.resident_gpu_bytes + lod.as_ref().map_or(0, |l| l.stats.resident_gpu_bytes);
+                        if held > 0 {
+                            w.clear(&mut self.renderer);
+                            if let Some(l) = lod {
+                                l.clear(&mut self.renderer);
+                            }
+                            let extra = self.renderer.textures.prune_unused(&self.renderer.gl);
+                            crate::info!(
+                                "VMEM relief indoors ({:.1} MiB free): the outside's cells and LOD freed ({:.1} MiB), {} unused textures; now {:.1} MiB free",
+                                free as f32 / MIB as f32,
+                                held as f32 / MIB as f32,
+                                extra,
+                                crate::mem::vram_free() as f32 / MIB as f32
+                            );
+                        }
+                    }
+                }
+            }
+        }
         if let Some((cell, w, since, logged)) = &mut self.inside {
             w.update(&mut self.renderer, self.eye, &spawn_job);
             if !*logged && w.settled(self.eye) {
@@ -16031,7 +16074,9 @@ impl World {
             finished = true;
         }
         if finished {
+            let t = crate::now_us();
             self.npc_sight_round();
+            crate::gamecombat::detect_us(12, t);
             self.detect_settled = true;
             self.detect_measured_at = self.seconds;
             self.combat.detect.clear();
@@ -16093,6 +16138,10 @@ impl World {
         const LINES: usize = 6;
         const ASKS: usize = 80;
         let mut asks = 0;
+        if self.would_fight.len() > 4096 {
+            let now = self.seconds;
+            self.would_fight.retain(|_, &mut (_, at)| now - at < NPC_SIGHT_KEEP);
+        }
         let people: Vec<(u32, Vec3, Vec3)> = self.detect_people.iter().map(|p| (p.id, Vec3::from(p.feet), Vec3::from(p.eyes))).collect();
         let mut lines = 0;
         for &(a, fa, ea) in &people {
@@ -16101,7 +16150,19 @@ impl World {
                     continue;
                 }
                 asks += 1;
-                if !self.game.npc_would_fight(a, b) {
+                // Kept a while: each answer is a faction and condition walk in the game
+                // (2026-12-09: 80 asks a round, ~33 ms, in Rivet City's market where no one
+                // fights anyone).
+                let now = self.seconds;
+                let fights = match self.would_fight.get(&(a, b)) {
+                    Some(&(f, at)) if now - at < NPC_SIGHT_KEEP => f,
+                    _ => {
+                        let f = self.game.npc_would_fight(a, b);
+                        self.would_fight.insert((a, b), (f, now));
+                        f
+                    }
+                };
+                if !fights {
                     continue;
                 }
                 lines += 1;

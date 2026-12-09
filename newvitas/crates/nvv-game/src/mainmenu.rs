@@ -788,7 +788,7 @@ impl MainMenu {
                     _ if self.profiles.len() <= 1 => vec![
                         "No mod profiles on the card yet.".to_string(),
                         "PC: nvv-cooker --profile <name> --mods <a.esp,...>".to_string(),
-                        "Copy to ux0:data/newvitas/profiles/<name>/cooked".to_string(),
+                        "Copy to ux0:data/newf3tas/profiles/<name>/cooked".to_string(),
                     ],
                     _ => vec!["The game and its add-ons, no mods".to_string()],
                 };

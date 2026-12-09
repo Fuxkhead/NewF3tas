@@ -10,7 +10,7 @@ import xml.etree.ElementTree as xml
 import zlib
 
 
-COMM_ID = "NVTS00001_00"
+COMM_ID = "NFTS00001_00"
 LANGUAGES = {1: "english", 2: "french", 3: "spanish", 4: "german", 5: "italian", 18: "english"}
 GROUPS = ("Dead Money", "Honest Hearts", "Old World Blues", "Lonesome Road", "Gun Runners' Arsenal")
 PLATINUM = {

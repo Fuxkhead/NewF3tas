@@ -50,5 +50,5 @@ fn main() {
     for l in &done.lines {
         println!("{l}");
     }
-    println!("copy that folder to the Vita as ux0:data/newvitas/saves/{}", done.dir.file_name().and_then(|f| f.to_str()).unwrap_or("?"));
+    println!("copy that folder to the Vita as ux0:data/newf3tas/saves/{}", done.dir.file_name().and_then(|f| f.to_str()).unwrap_or("?"));
 }

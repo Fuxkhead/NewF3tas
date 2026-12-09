@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Builds out/newvitas.vpk. Run inside WSL (Ubuntu):
+# Builds out/NewF3tas.vpk (NewF3tas: New Vitas for Tale of Two Wastelands). Run inside WSL (Ubuntu):
 #   bash ./newvitas/build-vpk.sh
 set -euo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"
@@ -13,7 +13,7 @@ cp "$here/../nvforever/schemas/nif/"*.json static/schemas/nif/
 python3 tools/build_livearea.py static
 catalog="${NVV_ACHIEVEMENT_CATALOG:-$here/cooked/achievements.json}"
 if [[ -f "$catalog" ]]; then
-    python3 tools/build_trophy_pack.py "$catalog" static/sce_sys/trophy/NVTS00001_00/TROPHY.TRP
+    python3 tools/build_trophy_pack.py "$catalog" static/sce_sys/trophy/NFTS00001_00/TROPHY.TRP
 fi
 # The Vita build alone links with full LTO (the PC tools keep the quick thin one).
 export CARGO_PROFILE_RELEASE_LTO=fat
@@ -23,5 +23,5 @@ mkdir -p out
 cargo +nightly vita build elf -- --release -p newvitas
 cp "$CARGO_TARGET_DIR/armv7-sony-vita-newlibeabihf/release/newvitas.elf" out/newvitas.unstripped.elf
 cargo +nightly vita build vpk -- --release -p newvitas
-cp "$CARGO_TARGET_DIR/armv7-sony-vita-newlibeabihf/release/newvitas.vpk" out/newvitas.vpk
-ls -lh out/newvitas.vpk out/newvitas.unstripped.elf
+cp "$CARGO_TARGET_DIR/armv7-sony-vita-newlibeabihf/release/newvitas.vpk" out/NewF3tas.vpk
+ls -lh out/NewF3tas.vpk out/newvitas.unstripped.elf
