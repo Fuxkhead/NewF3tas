@@ -148,7 +148,7 @@ impl GameLayer {
             deck = car::randomize(&owned, &mut rng);
             g.player.caravan.deck = deck.clone();
         }
-        let stock = g.world.placed.get(req.opponent).and_then(|p| p.merchant_container);
+        let stock = g.world.placed.get(req.opponent).and_then(|p| p.merchant_container());
         let funds = purse_of(g, &[FormId::PLAYER_REF]).worth();
         let opp_holders: Vec<FormId> = std::iter::once(req.opponent).chain(stock).collect();
         let opp_funds = purse_of(g, &opp_holders).worth();

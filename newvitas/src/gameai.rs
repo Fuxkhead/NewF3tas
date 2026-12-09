@@ -50,7 +50,7 @@ mod streaming_tests {
             }),
             area: None, pending: None, ready: None, nav: NavGraph::default(),
             route: BTreeSet::new(), wanted_route: BTreeSet::new(),
-            linked: BTreeSet::new(), level_check: 0.0,
+            linked: BTreeSet::new(), level_check: 0.0, long_walk_tried: Default::default(),
             ai: fnv_ai::Ai::new(fnv_ai::AiConfig::default()), cannot_walk: Default::default(), held: Default::default(),
         }
     }
@@ -231,6 +231,9 @@ pub struct GameAi {
     linked: BTreeSet<Key>,
     /// Seconds to the next look at who is where (process levels).
     level_check: f32,
+    /// Actors already put where their long walk was going (or tried) since the area was
+    /// entered: tried once each, not at every look (a path found every half second).
+    long_walk_tried: std::collections::HashSet<FormId>,
     pub ai: fnv_ai::Ai,
     /// Actors with no walk or run clip (the ravens, the turrets, the spore plants, Mr.
     /// House): handed to the AI rooted, so no package, sandbox or push moves them; their
@@ -256,7 +259,7 @@ impl GameAi {
             locks,
             disabled,
         };
-        Some(GameAi { pieces: std::sync::Arc::new(pieces), area: None, pending: None, ready: None, nav: NavGraph::default(), route: BTreeSet::new(), wanted_route: BTreeSet::new(), linked: BTreeSet::new(), level_check: 0.0, ai: fnv_ai::Ai::new(fnv_ai::AiConfig::default()), cannot_walk: Default::default(), held: Default::default() })
+        Some(GameAi { pieces: std::sync::Arc::new(pieces), area: None, pending: None, ready: None, nav: NavGraph::default(), route: BTreeSet::new(), wanted_route: BTreeSet::new(), linked: BTreeSet::new(), level_check: 0.0, long_walk_tried: Default::default(), ai: fnv_ai::Ai::new(fnv_ai::AiConfig::default()), cannot_walk: Default::default(), held: Default::default() })
     }
 
     pub fn pieces(&self) -> usize {
@@ -293,7 +296,7 @@ impl GameAi {
     /// area, every frame when its walk leads into it, else the low process (now and then)
     /// [after NVForever's engine, residents.rs `process_levels`]. Lines for the log (only
     /// the first few changes).
-    fn levels(&mut self, g: &fnv_game::Game<'static>) -> Vec<String> {
+    fn levels(&mut self, g: &mut fnv_game::Game<'static>) -> Vec<String> {
         let Some(loaded) = self.ai.loaded().cloned() else { return Vec::new() };
         let mut out = Vec::new();
         let ids: Vec<FormId> = self.ai.agents.keys().copied().collect();
@@ -310,7 +313,25 @@ impl GameAi {
             } else {
                 fnv_ai::ProcessLevel::MidHigh
             };
-            if self.ai.set_level(g, id, level) && out.len() < 4 {
+            let changed = self.ai.set_level(g, id, level);
+            // A long walk into the loaded area from far off, out of sight: it is there
+            // already, as the original's low process would have walked it long before
+            // (Roy Phillips set off from Warrington Station only once the player reached
+            // Tenpenny's gate, his argument at the gate a package of his from the start,
+            // and arrived 85 s later; 2026-12-07).
+            if changed && matches!(level, fnv_ai::ProcessLevel::Coming) && self.long_walk_tried.insert(id) {
+                let far = self.ai.agents.get(&id).is_some_and(|a| {
+                    a.walker.follower.as_ref().and_then(|f| f.destination()).is_some_and(|d| d.space != a.walker.space || {
+                        let (dx, dy) = (d.pos[0] - a.walker.feet[0], d.pos[1] - a.walker.feet[1]);
+                        (dx * dx + dy * dy).sqrt() > 3000.0
+                    })
+                });
+                if far && self.ai.arrive(g, &self.nav, id, &|_| true).is_some() {
+                    out.push(format!("NPC AI: {} was on a long walk here out of sight: put where it was going", g.data.name(id)));
+                    continue;
+                }
+            }
+            if changed && out.len() < 4 {
                 let what = match level {
                     fnv_ai::ProcessLevel::High => "is in the loaded area",
                     fnv_ai::ProcessLevel::Coming => "is on its way into the loaded area",
@@ -391,6 +412,7 @@ impl GameAi {
         let tris = nav.tris.len();
         self.nav = nav;
         self.area = Some(area);
+        self.long_walk_tried.clear();
         self.wanted_route = route.clone();
         self.route = route;
         let (space, cells) = match area {
@@ -409,6 +431,48 @@ impl GameAi {
             .map(|(r, ..)| *r)
             .collect();
         let gone: Vec<FormId> = self.ai.agents.keys().filter(|a| !here.contains(&a.0)).copied().collect();
+        // Those left behind on a trip to somewhere else (a Travel package to a place out of
+        // the area) get there while the player is away, as the original's low process takes
+        // them: Mister Burke, off to Tenpenny Tower once the player takes his job, stood in
+        // Moriarty's for good, his walk out of Megaton beyond the AI's graph (2026-12-07).
+        let mut sent: Vec<(FormId, Option<FormId>, [f32; 3], f32)> = Vec::new();
+        for &a in &gone {
+            if g.is_dead(a) || !g.present(a) || g.awareness.state(a).in_combat() {
+                continue;
+            }
+            // A Travel package set aside because its place was out of the AI's graph
+            // (`Game::block_package`) is chosen again first: Mister Burke's walk to Tenpenny
+            // Tower (MS11MisterBurkeTravelTenpenny, MS11 stage 40) could not be planned from
+            // Moriarty's, so he took the next package of his list, his bar stool, and was
+            // never sent (device log 2026-12-07: still in the saloon 8 hours on).
+            let blocked_travel = g.extra.get(&a).is_some_and(|e| e.package_blocked.keys().any(|p| g.package_def(p).is_some_and(|d| d.ty == PackageType::Travel)));
+            if blocked_travel {
+                let _ = g.unblock_packages_of(a);
+            }
+            let Some(extra) = g.extra.get(&a) else { continue };
+            let Some(package) = extra.current_package.filter(|_| !extra.package_goal_met) else { continue };
+            let Some(def) = g.package_def(&package).filter(|d| d.ty == PackageType::Travel) else { continue };
+            let dest = match def.location.map(|l| l.kind) {
+                Some(LocationKind::NearReference(r)) => r,
+                Some(LocationKind::NearLinked) => g.world.placed.get(a).and_then(|r| r.linked),
+                _ => None,
+            };
+            let Some(dest) = dest else { continue };
+            // Not to an actor (a follower's package keeps it by someone).
+            if dest == FormId::PLAYER_REF || g.world.placed.get(dest).is_some_and(|p| g.data.actors.contains_key(&p.base)) {
+                continue;
+            }
+            let Some(to) = fnv_ai::goal::place_of_ref(g, dest) else { continue };
+            let cell = match to.space {
+                Space::Interior(c) => Some(FormId(c)),
+                Space::World(w) => g.world.placed.world_cell_at(FormId(w), to.pos),
+            };
+            let heading = g.world.peek(a).map_or(0.0, |st| st.rot[2]);
+            sent.push((a, cell, to.pos, heading));
+        }
+        for (a, cell, pos, heading) in sent {
+            let _ = g.set_actor_place(a, cell, pos, heading);
+        }
         for a in &gone {
             self.ai.agents.remove(a);
         }

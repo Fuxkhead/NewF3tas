@@ -213,6 +213,40 @@ impl CookedCell {
         CookedCell::read(&mut &raw[..])
     }
 
+    /// A cooked file read from disk and parsed as it is decompressed: neither the file nor
+    /// its unpacked bytes are ever held whole. A big interior's unpacked bytes are one
+    /// block of 16 MiB (Fallout 3's Vault 101, Tale of Two Wastelands), more than the
+    /// Vita's heap had in one piece late in a run with 34 MiB free (2026-12-05). Returns
+    /// the cell and the file's size.
+    pub fn from_file(path: &std::path::Path) -> io::Result<(CookedCell, usize)> {
+        let (mut r, size) = CookedCell::open(path)?;
+        Ok((CookedCell::read(&mut r)?, size))
+    }
+
+    /// A cooked file opened for reading as it is decompressed (packed or not), and its
+    /// size: read it with [`Self::read`], or [`Self::read_head`] then [`Self::read_batch`]
+    /// once per batch (a big interior's batches handed on as they come, never all held).
+    pub fn open(path: &std::path::Path) -> io::Result<(Box<dyn Read + Send>, usize)> {
+        let file = std::fs::File::open(path)?;
+        let size = file.metadata().map_or(0, |m| m.len() as usize);
+        let mut file = io::BufReader::with_capacity(64 * 1024, file);
+        let mut head = [0u8; 8];
+        let mut got = 0;
+        while got < head.len() {
+            let n = file.read(&mut head[got..])?;
+            if n == 0 {
+                break;
+            }
+            got += n;
+        }
+        let r: Box<dyn Read + Send> = if got == 8 && &head[..4] == PACK_MAGIC {
+            Box::new(io::BufReader::with_capacity(64 * 1024, flate2::read::ZlibDecoder::new(file)))
+        } else {
+            Box::new(io::BufReader::new(io::Cursor::new(head[..got].to_vec()).chain(file)))
+        };
+        Ok((r, size))
+    }
+
     /// The file bytes of this cell, packed.
     pub fn to_packed(&self) -> io::Result<Vec<u8>> {
         let mut raw = Vec::new();
@@ -221,24 +255,30 @@ impl CookedCell {
     }
 
     pub fn read(r: &mut impl Read) -> io::Result<CookedCell> {
+        let (mut cell, n_batches) = CookedCell::read_head(r)?;
+        cell.batches.reserve(n_batches);
+        for _ in 0..n_batches {
+            cell.batches.push(CookedCell::read_batch(r)?);
+        }
+        Ok(cell)
+    }
+
+    /// Everything of a cooked file before its batches (`batches` left empty), and how many
+    /// batches follow.
+    pub fn read_head(r: &mut impl Read) -> io::Result<(CookedCell, usize)> {
         let bad = |m: &str| io::Error::new(io::ErrorKind::InvalidData, m.to_string());
-        let mut b4 = [0u8; 4];
-        let mut u32_ = |r: &mut dyn Read| -> io::Result<u32> {
-            r.read_exact(&mut b4)?;
-            Ok(u32::from_le_bytes(b4))
-        };
         let mut magic = [0u8; 4];
         r.read_exact(&mut magic)?;
         if &magic != MAGIC {
             return Err(bad("not a cooked cell"));
         }
-        if u32_(r)? != VERSION {
+        if read_u32(r)? != VERSION {
             return Err(bad("cooked cell version"));
         }
-        let world = u32_(r)?;
-        let grid = (u32_(r)? as i32, u32_(r)? as i32);
-        let origin = [f32::from_bits(u32_(r)?), f32::from_bits(u32_(r)?), f32::from_bits(u32_(r)?)];
-        let n_tex = u32_(r)? as usize;
+        let world = read_u32(r)?;
+        let grid = (read_u32(r)? as i32, read_u32(r)? as i32);
+        let origin = [f32::from_bits(read_u32(r)?), f32::from_bits(read_u32(r)?), f32::from_bits(read_u32(r)?)];
+        let n_tex = read_u32(r)? as usize;
         let mut textures = Vec::with_capacity(n_tex);
         for _ in 0..n_tex {
             let mut l = [0u8; 2];
@@ -256,31 +296,38 @@ impl CookedCell {
         } else {
             None
         };
-        let n_batches = u32_(r)? as usize;
-        let mut batches = Vec::with_capacity(n_batches);
-        for _ in 0..n_batches {
-            let mut head = [0u8; 8];
-            r.read_exact(&mut head)?;
-            let texture = u16::from_le_bytes([head[0], head[1]]);
-            let alpha = match head[2] {
-                1 => AlphaKind::Test,
-                2 => AlphaKind::Blend,
-                3 => AlphaKind::Add,
-                _ => AlphaKind::Opaque,
-            };
-            let center = [f32::from_bits(u32_(r)?), f32::from_bits(u32_(r)?), f32::from_bits(u32_(r)?)];
-            let radius = f32::from_bits(u32_(r)?);
-            let nv = u32_(r)? as usize;
-            let ni = u32_(r)? as usize;
-            let mut vertices = vec![0u8; nv * VERTEX_BYTES];
-            r.read_exact(&mut vertices)?;
-            let mut raw = vec![0u8; ni * 2];
-            r.read_exact(&mut raw)?;
-            let indices = raw.chunks_exact(2).map(|c| u16::from_le_bytes([c[0], c[1]])).collect();
-            batches.push(Batch { texture, alpha, alpha_ref: head[3], tier: Tier::from_u8(head[4]), cell: head[5], center, radius, vertices, indices });
-        }
-        Ok(CookedCell { world, grid, origin, textures, heights, batches })
+        let n_batches = read_u32(r)? as usize;
+        Ok((CookedCell { world, grid, origin, textures, heights, batches: Vec::new() }, n_batches))
     }
+
+    /// One batch, after [`Self::read_head`] or the batch before it.
+    pub fn read_batch(r: &mut impl Read) -> io::Result<Batch> {
+        let mut head = [0u8; 8];
+        r.read_exact(&mut head)?;
+        let texture = u16::from_le_bytes([head[0], head[1]]);
+        let alpha = match head[2] {
+            1 => AlphaKind::Test,
+            2 => AlphaKind::Blend,
+            3 => AlphaKind::Add,
+            _ => AlphaKind::Opaque,
+        };
+        let center = [f32::from_bits(read_u32(r)?), f32::from_bits(read_u32(r)?), f32::from_bits(read_u32(r)?)];
+        let radius = f32::from_bits(read_u32(r)?);
+        let nv = read_u32(r)? as usize;
+        let ni = read_u32(r)? as usize;
+        let mut vertices = vec![0u8; nv * VERTEX_BYTES];
+        r.read_exact(&mut vertices)?;
+        let mut raw = vec![0u8; ni * 2];
+        r.read_exact(&mut raw)?;
+        let indices = raw.chunks_exact(2).map(|c| u16::from_le_bytes([c[0], c[1]])).collect();
+        Ok(Batch { texture, alpha, alpha_ref: head[3], tier: Tier::from_u8(head[4]), cell: head[5], center, radius, vertices, indices })
+    }
+}
+
+fn read_u32(r: &mut impl Read) -> io::Result<u32> {
+    let mut b4 = [0u8; 4];
+    r.read_exact(&mut b4)?;
+    Ok(u32::from_le_bytes(b4))
 }
 
 /// Folder of the cooked textures inside the cooked folder.

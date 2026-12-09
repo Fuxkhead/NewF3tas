@@ -62,6 +62,10 @@ pub struct Station {
     pub radius: f32,
     /// The station's placed reference (0: unknown, the cooked loop plays).
     pub reference: u32,
+    /// The worldspace it stands in (`world` lines; 0: an interior, or an older cook).
+    pub world: u32,
+    /// The map family it is heard on (the caller's, from `world`): None, every one.
+    pub family: Option<u32>,
     lines: Vec<(String, f32, f32)>,
     /// Start of each line within the loop (seconds).
     starts: Vec<f32>,
@@ -115,6 +119,9 @@ pub struct Radio {
     /// Seconds since the game started.
     clock: f64,
     pub tuned: Option<usize>,
+    /// The map family the player is on (the caller's): a station of another is not heard
+    /// (Galaxy News Radio in the Capital Wasteland, the Mojave's stations in the Mojave).
+    pub family: u32,
     /// The part playing (station, line, part) and its mixer id, filled in by the worker.
     line: Option<(usize, u64, usize)>,
     id: Arc<Mutex<Option<u32>>>,
@@ -136,6 +143,8 @@ impl Radio {
                         pos: Vec3::new(n(3), n(4), n(5)),
                         radius: n(6),
                         reference: 0,
+                        world: 0,
+                        family: None,
                         lines: Vec::new(),
                         starts: Vec::new(),
                         total: 0.0,
@@ -158,6 +167,12 @@ impl Radio {
                         s.reference = r;
                     }
                 }
+                // `world <n> <worldspace, hex>`: where station n stands (0 indoors).
+                Some("world") if f.len() >= 3 => {
+                    if let (Some(s), Ok(w)) = (f[1].parse::<usize>().ok().and_then(|n| stations.get_mut(n)), u32::from_str_radix(f[2], 16)) {
+                        s.world = w;
+                    }
+                }
                 // `song <line, hex> <file> <seconds> <gain>`.
                 Some("song") if f.len() >= 5 => {
                     if let (Ok(info), Ok(secs)) = (u32::from_str_radix(f[1], 16), f[3].parse::<f32>()) {
@@ -170,7 +185,7 @@ impl Radio {
         for (k, s) in stations.iter_mut().enumerate() {
             s.offset = (k as f32 * 977.0) % s.total.max(1.0);
         }
-        Radio { stations, songs, mixer, dir: dir.to_path_buf(), clock: 0.0, tuned: None, line: None, id: Default::default(), generation: Default::default() }
+        Radio { stations, songs, mixer, dir: dir.to_path_buf(), clock: 0.0, tuned: None, family: 0, line: None, id: Default::default(), generation: Default::default() }
     }
 
     /// Reads `radio/stations.txt` under the cooked folder (no stations without it).
@@ -187,6 +202,9 @@ impl Radio {
 
     fn heard(&self, i: usize, pos: Vec3, outside: bool) -> bool {
         let s = &self.stations[i];
+        if s.family.is_some_and(|f| f != self.family) {
+            return false;
+        }
         s.radius <= 0.0 || (outside && s.pos.truncate().distance(pos.truncate()) <= s.radius)
     }
 
@@ -331,13 +349,14 @@ impl Radio {
         };
         let (slot, mixer, gen_now, gens) = (self.id.clone(), self.mixer.clone(), *self.generation.lock().unwrap_or_else(|p| p.into_inner()), self.generation.clone());
         spawn(Box::new(move || {
-            let bytes = match slice {
-                Some((_, off, len)) => crate::sound::read_slice(&path, off, len),
-                None => std::fs::read(&path).ok(),
+            // A song read as it plays (`Mixer::prepare_stream_file`); a voice line from the
+            // pack (small) read whole.
+            let prep = match slice {
+                Some((_, off, len)) => crate::sound::read_slice(&path, off, len).and_then(|b| nvv_audio::Mixer::prepare_stream(b.into(), &ext, into).ok()),
+                None => nvv_audio::Mixer::prepare_stream_file(&path, &ext, into).ok(),
             };
-            let Some(bytes) = bytes else { return };
             // Opened and wound on here, then started under the lock at once.
-            let Ok(prep) = nvv_audio::Mixer::prepare_stream(bytes.into(), &ext, into) else { return };
+            let Some(prep) = prep else { return };
             let mut m = mixer.lock().unwrap_or_else(|p| p.into_inner());
             if *gens.lock().unwrap_or_else(|p| p.into_inner()) != gen_now {
                 return; // another line by now

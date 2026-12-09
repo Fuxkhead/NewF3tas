@@ -81,3 +81,66 @@ mod tests {
         assert_eq!(CollisionFile::from_bytes(&c.to_packed()).unwrap(), c);
     }
 }
+
+/// The collision of the references the game may switch on and off (those following an
+/// enable parent: Megaton's walls in the Capital Wasteland, its crater after the bomb),
+/// beside a cell's or an interior's collision file (`.nvt`): each reference with its own
+/// triangles, so they block only while the game has it enabled. Format (packed):
+/// `NVT1`, count, then per reference its FormID, flags (1: initially disabled), triangle
+/// count and the triangles (world coordinates, 9 f32 each).
+pub struct ToggledCollision {
+    pub refs: Vec<(u32, bool, Vec<[[f32; 3]; 3]>)>,
+}
+
+/// The toggled-collision file beside a collision file.
+pub fn toggled_path(collision: &std::path::Path) -> std::path::PathBuf {
+    collision.with_extension("nvt")
+}
+
+impl ToggledCollision {
+    pub fn to_packed(&self) -> Vec<u8> {
+        let mut w = b"NVT1".to_vec();
+        w.extend_from_slice(&(self.refs.len() as u32).to_le_bytes());
+        for (r, off, tris) in &self.refs {
+            w.extend_from_slice(&r.to_le_bytes());
+            w.extend_from_slice(&(*off as u32).to_le_bytes());
+            w.extend_from_slice(&(tris.len() as u32).to_le_bytes());
+            for t in tris {
+                for v in t {
+                    for c in v {
+                        w.extend_from_slice(&c.to_le_bytes());
+                    }
+                }
+            }
+        }
+        crate::pack(&w)
+    }
+
+    pub fn from_bytes(bytes: &[u8]) -> Option<ToggledCollision> {
+        let raw = crate::unpack(bytes).ok()?;
+        if raw.len() < 8 || &raw[..4] != b"NVT1" {
+            return None;
+        }
+        let u = |o: usize| raw.get(o..o + 4).map(|b| u32::from_le_bytes([b[0], b[1], b[2], b[3]]));
+        let f = |o: usize| f32::from_le_bytes([raw[o], raw[o + 1], raw[o + 2], raw[o + 3]]);
+        let n = u(4)? as usize;
+        let mut at = 8;
+        let mut refs = Vec::with_capacity(n);
+        for _ in 0..n {
+            let (r, flags, count) = (u(at)?, u(at + 4)?, u(at + 8)? as usize);
+            at += 12;
+            if raw.len() < at + count * 36 {
+                return None;
+            }
+            let tris = (0..count)
+                .map(|i| {
+                    let b = at + i * 36;
+                    [[f(b), f(b + 4), f(b + 8)], [f(b + 12), f(b + 16), f(b + 20)], [f(b + 24), f(b + 28), f(b + 32)]]
+                })
+                .collect();
+            at += count * 36;
+            refs.push((r, flags & 1 != 0, tris));
+        }
+        Some(ToggledCollision { refs })
+    }
+}

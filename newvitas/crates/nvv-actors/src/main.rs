@@ -1066,6 +1066,7 @@ fn main() {
     let spawns_only = args.iter().position(|a| a == "--spawns").map(|i| args.remove(i)).is_some();
     let gore_only = args.iter().position(|a| a == "--gore").map(|i| args.remove(i)).is_some();
     let destruct_only = args.iter().position(|a| a == "--destruct").map(|i| args.remove(i)).is_some();
+    let addons_only = args.iter().position(|a| a == "--addons").map(|i| args.remove(i)).is_some();
     let calls_names: Option<String> = args.iter().position(|a| a == "--calls").and_then(|i| {
         let v = args.get(i + 1)?.clone();
         args.drain(i..i + 2);
@@ -1116,6 +1117,68 @@ fn main() {
     }
     let plugins: Vec<Plugin> = names.iter().map(|n| Plugin::open(data.join(n)).expect("plugin")).collect();
     let lo = LoadOrder::new(&plugins).expect("load order");
+    if addons_only {
+        // The models the game hangs on a skeleton's `AddOnNode<index>` nodes (ADDN: Mr.
+        // Handy's and Mr. Gutsy's thruster flames, an eyebot's lights), drawn at those
+        // nodes on every actor with that skeleton: `actors/addons.txt`, lines
+        // `<skeleton file> <bone name> <model file>`. Andy flew without his flame
+        // (2026-12-06). Read from the cooked skeletons (after `actors`).
+        let fx = fnv_combat::fx::FxForms::build(&lo, &schema);
+        let mut out = Out {
+            dir: out_dir.clone(),
+            vfs: nvv_cook::Vfs::open(&data, &names),
+            schema: nif_schema,
+            skeletons: HashMap::new(),
+            models: HashMap::new(),
+            anims: HashMap::new(),
+            clip_keys: HashMap::new(),
+            textures: HashMap::new(),
+            stats: BTreeMap::new(),
+            skip_textures: Vec::new(),
+            keep_textures: Vec::new(),
+            texture_swap: None,
+            face_sets: HashMap::new(),
+            face_lines: Vec::new(),
+        };
+        let skel_dir = out_dir.join(fmt::ACTOR_DIR).join("skeletons");
+        let mut files: Vec<PathBuf> = std::fs::read_dir(&skel_dir).map(|d| d.flatten().map(|e| e.path()).filter(|p| p.extension().is_some_and(|x| x == "nvb")).collect()).unwrap_or_default();
+        files.sort();
+        let mut cooked: HashMap<String, Option<String>> = HashMap::new();
+        let mut text = String::new();
+        let (mut nodes, mut missing) = (0, 0);
+        for f in &files {
+            let Some(sk) = std::fs::read(f).ok().and_then(|b| SkeletonFile::from_bytes(&b).ok()) else { continue };
+            let skel = f.file_name().unwrap().to_string_lossy().to_string();
+            for (bi, b) in sk.bones.iter().enumerate() {
+                let lower = b.name.to_ascii_lowercase();
+                let Some(index) = lower.strip_prefix("addonnode").and_then(|d| d.trim().parse::<i32>().ok()) else { continue };
+                nodes += 1;
+                let Some(modl) = fx.addons.get(&index).and_then(|a| a.model.clone()).filter(|m| !m.is_empty()) else {
+                    missing += 1;
+                    continue;
+                };
+                let model = cooked
+                    .entry(modl.clone())
+                    .or_insert_with(|| match weapon::model_glowing(&mut out, &modl, weapon::Glow::Blended) {
+                        Ok(m) => Some(m),
+                        Err(e) => {
+                            eprintln!("addon {index} {modl}: {e}");
+                            None
+                        }
+                    })
+                    .clone();
+                match model {
+                    // The node by its number in the skeleton: a skeleton may have several of
+                    // one name (an eyebot's three AddOnNode35, its lights).
+                    Some(m) => text.push_str(&format!("{skel} #{bi} {m}\n")),
+                    None => missing += 1,
+                }
+            }
+        }
+        std::fs::write(out_dir.join(fmt::ACTOR_DIR).join("addons.txt"), &text).expect("addons.txt");
+        println!("addons: {} skeletons read, {nodes} add-on nodes, {} models, {missing} without one", files.len(), cooked.values().filter(|m| m.is_some()).count());
+        return;
+    }
     if explosion_fx {
         let forms = fnv_combat::CombatForms::build(&lo, &schema);
         let mut vfs = nvv_cook::Vfs::open(&data, &names);
@@ -1853,7 +1916,11 @@ fn main() {
                     })
                     .collect();
                 let name = full_name(&lo, a.npc.0).or(a.edid.clone()).unwrap_or_default();
-                (a.skeleton.clone(), parts, a.hat, a.height as f32, name, Some(skin), a.npc.0)
+                // The drawn scale: the NPC's own height times its race's (RACE DATA), as
+                // fnv_actor::resolve says. The race's was left out: every New Vegas adult
+                // race is 1, but Fallout 3's children (Tale of Two Wastelands' Vault 101)
+                // stood as tall as their parents (2026-12-06).
+                (a.skeleton.clone(), parts, a.hat, (a.height * if a.race_height > 0.0 { a.race_height } else { 1.0 }) as f32, name, Some(skin), a.npc.0)
             })
         } else {
             resolver.resolve_creature(FormId(base), FormId(r)).ok().map(|a| {
@@ -1920,8 +1987,11 @@ fn main() {
         // Its layers, when the game may change its clothes.
         if &sig == b"ACHR" && std::env::var("NVV_NO_OUTFITS").is_err() {
             if let Some(c) = dressers.as_ref().and_then(|d| d.candidates(r, base)) {
-                let worn = resolver.resolve(FormId(base), FormId(r)).map(|a| a.worn).unwrap_or_default();
-                outfits_txt += &outfits::layers(&mut out, &resolver, base, r, &sk, &skel_path, &c, &worn);
+                let me = resolver.resolve(FormId(base), FormId(r)).ok();
+                let own = me.as_ref().map_or(0, |a| a.race.0);
+                let worn = me.map(|a| a.worn).unwrap_or_default();
+                let races = dressers.as_ref().map(|d| d.races_for(&lo, &schema, &resolver, r, own)).unwrap_or_default();
+                outfits_txt += &outfits::layers(&mut out, &resolver, base, r, &sk, &skel_path, &c, &worn, &races);
             }
         }
         let anim = out.idle(&skel_path, &sk);
@@ -1996,9 +2066,21 @@ fn main() {
     std::fs::create_dir_all(out_dir.join(fmt::ACTOR_DIR)).unwrap();
     std::fs::write(out_dir.join(fmt::ACTOR_DIR).join("actors.txt"), text).unwrap();
     std::fs::write(out_dir.join(fmt::ACTOR_DIR).join("walk.txt"), &walk_txt).unwrap();
+    // The races' heights (male, female; RACE DATA): the player's eye as a child, a script
+    // having made them young (SetPCYoung: the race's younger race, RACE YNAM).
+    {
+        let mut rows: Vec<String> = actors.races.iter().map(|(id, r)| format!("{:08X} {:.3} {:.3}\n", id.0, r.height[0], r.height[1])).collect();
+        rows.sort();
+        std::fs::write(out_dir.join(fmt::ACTOR_DIR).join("race_heights.txt"), rows.concat()).unwrap();
+    }
     std::fs::write(out_dir.join(fmt::ACTOR_DIR).join("gore_map.txt"), gore_map.iter().map(|(b, p)| format!("{b:08X} {p:08X}\n")).collect::<String>()).unwrap();
     std::fs::write(out_dir.join(fmt::ACTOR_DIR).join("outfits.txt"), &outfits_txt).unwrap();
-    println!("outfits: {} people in layers, {} armour layers", outfits_txt.lines().filter(|l| l.starts_with("npc ")).count(), outfits_txt.lines().filter(|l| l.starts_with("wear ")).count());
+    println!(
+        "outfits: {} people in layers, {} armour layers, {} other races",
+        outfits_txt.lines().filter(|l| l.starts_with("npc ")).count(),
+        outfits_txt.lines().filter(|l| l.starts_with("wear ")).count(),
+        outfits_txt.lines().filter(|l| l.starts_with("race ")).count()
+    );
     std::fs::write(out_dir.join(fmt::ACTOR_DIR).join("poses.txt"), &poses_txt).unwrap();
     std::fs::write(out_dir.join(fmt::ACTOR_DIR).join("disabled.txt"), &disabled_txt).unwrap();
     std::fs::write(out_dir.join(fmt::ACTOR_DIR).join("sounds.txt"), &sounds_txt).unwrap();

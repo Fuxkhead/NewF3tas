@@ -48,6 +48,25 @@ static FILE: Mutex<Option<File>> = Mutex::new(None);
 /// Lines written at once (booting) rather than queued.
 static SYNC: AtomicBool = AtomicBool::new(true);
 static STAGE: Mutex<(&'static str, u64)> = Mutex::new(("start", 0));
+/// The main-thread system that finished last (`World::note`): told with an out-of-memory
+/// line, which otherwise says nothing of what was going on.
+static LAST_SYSTEM: Mutex<&'static str> = Mutex::new("none");
+/// Above this heap use (MiB) lines are written straight into the file, not queued: the
+/// queued lines die with the run when the heap runs out, and with them the lines that say
+/// what was going on (two crashes in Megaton's ruins left the last 1-2 s out, 2026-12-08).
+const HEAP_WRITE_THROUGH_MIB: f32 = 280.0;
+
+/// Names the main-thread system that just finished.
+pub fn mark(name: &'static str) {
+    if let Ok(mut g) = LAST_SYSTEM.try_lock() {
+        *g = name;
+    }
+}
+
+/// The heap in use now, MiB (0 off the Vita).
+pub fn heap_now() -> f32 {
+    heap_mib()
+}
 
 pub fn init(dir: &str, path: &str) {
     let _ = std::fs::create_dir_all(dir);
@@ -112,9 +131,10 @@ pub fn write(tag: Tag, msg: std::fmt::Arguments<'_>) {
     let seconds = crate::now_us() as f64 / 1e6;
     let line = format!("{seconds:9.3} {} {msg}\n", tag.text());
     platform_print(&line);
-    if SYNC.load(Ordering::Relaxed) {
+    if SYNC.load(Ordering::Relaxed) || heap_mib() > HEAP_WRITE_THROUGH_MIB {
         if let Some(f) = FILE.lock().unwrap().as_mut() {
             let _ = f.write_all(line.as_bytes());
+            let _ = f.flush();
         }
         return;
     }
@@ -133,7 +153,7 @@ pub fn out_of_memory(bytes: usize) {
         return;
     }
     struct Buf {
-        b: [u8; 200],
+        b: [u8; 260],
         n: usize,
     }
     impl std::fmt::Write for Buf {
@@ -144,10 +164,16 @@ pub fn out_of_memory(bytes: usize) {
             Ok(())
         }
     }
-    let mut buf = Buf { b: [0; 200], n: 0 };
+    let mut buf = Buf { b: [0; 260], n: 0 };
+    let last = LAST_SYSTEM.try_lock().map(|g| *g).unwrap_or("?");
     let _ = std::fmt::Write::write_fmt(
         &mut buf,
-        format_args!("{:9.3} [error] OUT OF MEMORY: {bytes} bytes not given (heap {:.1} MiB in use of {} MiB); the run ends\n", crate::now_us() as f64 / 1e6, heap_mib(), crate::config::NEWLIB_HEAP / crate::config::MIB),
+        format_args!(
+            "{:9.3} [error] OUT OF MEMORY: {bytes} bytes not given (heap {:.1} MiB in use of {} MiB), after the main thread's {last}; the run ends\n",
+            crate::now_us() as f64 / 1e6,
+            heap_mib(),
+            crate::config::NEWLIB_HEAP / crate::config::MIB
+        ),
     );
     if let Ok(mut g) = FILE.try_lock() {
         if let Some(f) = g.as_mut() {

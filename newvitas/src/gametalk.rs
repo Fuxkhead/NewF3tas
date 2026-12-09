@@ -332,6 +332,14 @@ impl GameLayer {
         Ok(g.dialogue.is_some())
     }
 
+    /// The talker a script's bare `Activate` asked to talk to the player (an intercom's
+    /// OnActivate calling `Activate`: GNR's outer door, Fallout3.esm SCPT 0x0A06EC63).
+    /// NVForever only queues these (`Game::script_talks`); the last one is taken.
+    pub fn take_script_talk(&mut self) -> Option<u32> {
+        let GameLayer::Running(g, ..) = self else { return None };
+        std::mem::take(&mut g.script_talks).pop().map(|t| t.0)
+    }
+
     /// The actor of the conversation running (one NVForever started itself: a force
     /// greet, a Dialogue package) and its name.
     pub fn talk_actor(&self) -> Option<(u32, String)> {

@@ -1,0 +1,103 @@
+//! Scripted weapon use on the Vita: the `UseWeapon` function and Use Weapon packages
+//! (NVForever `fnv_game::use_weapon`). NVForever keeps each actor's use (weapon, target,
+//! shots, flags) and its AI (`fnv_ai`, which New Vitas runs) walks the actor to where it
+//! is to stand and says when it is there (`WeaponUse::in_place`); the shots are the
+//! engine's to fire, and New Vitas fired none: Fallout 3's firing squads, the Brotherhood
+//! shooting at the targets, Liberty Prime's beams and the scripts that wait for the shots
+//! to be spent stood still (the quest coverage audit of 2026-12-07: 36 scripts of
+//! Fallout 3, its add-ons and TTW call UseWeapon).
+//!
+//! This reads the uses ready to fire and counts their shots back, as NVForever's engine
+//! does (`nvforever` `use_weapon.rs`): the end of the use is the game's
+//! (`Game::end_weapon_use`). The firing itself, its sound, aim and hits, is `World`'s
+//! (`World::use_weapon_frame`).
+
+use crate::gamelayer::GameLayer;
+use fnv_game::use_weapon::TARGET_HERE_RADIUS;
+use fnv_sim::FormId;
+
+/// A weapon use ready to fire, as New Vitas needs it.
+#[derive(Debug, Clone)]
+pub struct UseView {
+    pub actor: u32,
+    /// The use's own number: a use given again is a new one.
+    pub seq: u64,
+    /// The weapon the use names (a base form), if any.
+    pub weapon: Option<u32>,
+    pub target: u32,
+    /// Where the target is (its reference's place in the game).
+    pub target_at: Option<[f32; 3]>,
+    /// The target is a dead actor, disabled or deleted: nothing left to shoot.
+    pub target_gone: bool,
+    pub always_hit: bool,
+    pub no_damage: bool,
+    /// The actor may fire now: in place, not restrained, its target where the use wants
+    /// it (the "target should be here" argument).
+    pub may_fire: bool,
+}
+
+impl GameLayer {
+    /// The weapon uses still to be carried out (`Game::active_weapon_use`).
+    pub fn weapon_uses(&self) -> Vec<UseView> {
+        let GameLayer::Running(g, ..) = self else { return Vec::new() };
+        let mut out = Vec::new();
+        for (&actor, _) in g.weapon_uses.iter() {
+            let Some(w) = g.active_weapon_use(actor) else { continue };
+            let target_state = g.world.peek(w.target);
+            let target_at = target_state.map(|s| s.pos);
+            let target_gone = g.is_dead(w.target) || (w.target != FormId::PLAYER_REF && (target_state.is_none() || !g.present(w.target)));
+            let restrained = g.extra.get(&actor).is_some_and(|e| e.restrained);
+            let here_ok = match (w.target_here, target_at) {
+                (Some(h), Some(t)) => g.world.peek(h).is_some_and(|s| {
+                    let d = [s.pos[0] - t[0], s.pos[1] - t[1], s.pos[2] - t[2]];
+                    (d[0] * d[0] + d[1] * d[1] + d[2] * d[2]).sqrt() <= TARGET_HERE_RADIUS
+                }),
+                _ => true,
+            };
+            out.push(UseView {
+                actor: actor.0,
+                seq: w.seq,
+                weapon: w.weapon.map(|f| f.0),
+                target: w.target.0,
+                target_at,
+                target_gone,
+                always_hit: w.always_hit,
+                no_damage: w.no_damage,
+                may_fire: w.in_place && !restrained && here_ok,
+            });
+        }
+        out
+    }
+
+    /// One shot (or blow) of `actor`'s use fired; `roll` in [0, 1) sizes a package's next
+    /// volley. Returns the seconds to wait before the next (0 for straight on), or `None`
+    /// when the use is spent: the game has ended it.
+    pub fn weapon_use_shot(&mut self, actor: u32, roll: f32) -> Option<f32> {
+        let GameLayer::Running(g, ..) = self else { return None };
+        let id = FormId(actor);
+        let after = g.weapon_uses.get_mut(&id)?.shot(roll);
+        match after {
+            fnv_game::use_weapon::After::More => Some(0.0),
+            fnv_game::use_weapon::After::Pause(s) => Some(s.max(0.0)),
+            fnv_game::use_weapon::After::Done => {
+                g.end_weapon_use(id);
+                None
+            }
+        }
+    }
+
+    /// `actor`'s use cannot go on (its target is dead or gone): the game ends it.
+    pub fn end_weapon_use(&mut self, actor: u32) {
+        if let GameLayer::Running(g, ..) = self {
+            g.end_weapon_use(FormId(actor));
+        }
+    }
+
+    /// A scripted shot of `weapon` by `attacker` struck object `r`: its OnHit and
+    /// OnHitWith blocks run, as for the player's ([`GameLayer::hit_object`]).
+    pub fn hit_object_by(&mut self, r: u32, weapon: Option<u32>, attacker: u32) -> bool {
+        let GameLayer::Running(g, ..) = self else { return false };
+        let info = fnv_game::combat::HitInfo { attacker: Some(FormId(attacker)), weapon: weapon.filter(|&w| w != 0).map(FormId), ..Default::default() };
+        g.hit_object(FormId(r), info)
+    }
+}

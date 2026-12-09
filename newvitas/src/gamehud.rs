@@ -51,6 +51,85 @@ impl GameLayer {
         out
     }
 
+    /// The active quest's marked targets for the Pip-Boy's world map, each as its way from
+    /// the player: the stops outdoors (worldspace, position) of the doors on the shortest
+    /// way there, then the target itself outdoors, or the door outdoors its way starts from
+    /// for one indoors (NVForever's `outdoor_marker_door`, as the original's world map
+    /// marks it). A stop is a door standing outdoors on the way, or where a door on the
+    /// way comes out outdoors: the Metro stations through the D.C. ruins [observed: the
+    /// original's world map trail, its bigger dots at the stations]. `interior` is the
+    /// player's place indoors, else `world` theirs; `active` and `doors` as for
+    /// [`Self::quest_marks`].
+    pub fn quest_map_marks(&mut self, interior: Option<u32>, world: u32, active: Option<&str>, doors: &mut Option<DoorGraph>) -> Vec<Vec<(u32, [f32; 3])>> {
+        let Some(quest) = self.active_quest(active) else { return Vec::new() };
+        let GameLayer::Running(g, ..) = self else { return Vec::new() };
+        let checks = g.check_quest_targets(quest);
+        let refs = g.world.placed;
+        let graph = doors.get_or_insert_with(|| DoorGraph::build(refs));
+        let here = match interior {
+            Some(c) => QuestPlace::Interior(FormId(c)),
+            None => QuestPlace::World(FormId(world)),
+        };
+        let outdoors = |cell: FormId| match QuestPlace::of_cell(refs, cell) {
+            QuestPlace::World(w) => Some(w.0),
+            QuestPlace::Interior(_) => None,
+        };
+        let mut out = Vec::new();
+        for c in checks.iter().filter(|c| c.shown) {
+            let at = match g.world.peek(c.target) {
+                Some(s) => s.cell.map(|cell| (cell, s.pos)),
+                None => refs.get(c.target).and_then(|p| Some((p.cell?, p.pos))),
+            };
+            let Some((cell, pos)) = at else { continue };
+            let there = QuestPlace::of_cell(refs, cell);
+            // The end of the way: the target outdoors, or its door outdoors.
+            let end = match there {
+                QuestPlace::World(w) => Some((w.0, pos)),
+                QuestPlace::Interior(_) => {
+                    let direct = g.doors_into(cell);
+                    fnv_game::quest_targets::outdoor_marker_door(&g.world, graph, &direct, cell, c.ignores_locks).and_then(|door| {
+                        let now = g.world.peek(door).and_then(|s| Some((s.cell?, s.pos)));
+                        let (dcell, dpos) = now.or_else(|| refs.get(door).and_then(|d| Some((d.cell?, d.pos))))?;
+                        Some((outdoors(dcell)?, dpos))
+                    })
+                }
+            };
+            let Some(end) = end else { continue };
+            // The stops on the way: each door's own spot outdoors, and where it comes out
+            // outdoors.
+            let mut way = Vec::new();
+            for door in graph.path(&g.world, here, there, c.ignores_locks).unwrap_or_default() {
+                let Some(d) = refs.get(door) else { continue };
+                if let Some(w) = d.cell.and_then(outdoors) {
+                    way.push((w, d.pos));
+                }
+                if let Some(t) = d.teleport() {
+                    if let Some(w) = refs.teleport_cell(&t).and_then(outdoors) {
+                        way.push((w, t.pos));
+                    }
+                }
+            }
+            way.push(end);
+            out.push(way);
+        }
+        out
+    }
+
+    /// The active quest: the one the player made active while it runs, else the first
+    /// running one with an objective shown, by name.
+    fn active_quest(&self, active: Option<&str>) -> Option<FormId> {
+        let GameLayer::Running(g, ..) = self else { return None };
+        let mut running: Vec<(String, FormId)> = g
+            .quests
+            .iter()
+            .filter(|(_, st)| st.running && !st.completed && st.objectives.values().any(|o| o.displayed))
+            .filter_map(|(id, _)| Some((g.data.quests.get(id)?.name.clone()?, *id)))
+            .filter(|(n, _)| !n.trim().is_empty())
+            .collect();
+        running.sort();
+        active.and_then(|a| running.iter().find(|(n, _)| n == a)).or_else(|| running.first()).map(|r| r.1)
+    }
+
     /// The sneak word: Danger when an actor fights the player, Caution when one is alert to
     /// (or searching for) the player, Detected when one has the player in its detected band,
     /// else Hidden; companions count for none [NVForever hud.md §9].

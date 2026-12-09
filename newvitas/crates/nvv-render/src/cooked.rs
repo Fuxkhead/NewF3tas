@@ -213,9 +213,8 @@ impl CookedScene {
     /// None when it has no file.
     pub fn load_interior(r: &mut Renderer, dir: &Path, cell: u32) -> Option<CookedScene> {
         let t = Instant::now();
-        let bytes = std::fs::read(dir.join("interiors").join(nvv_cooked::interiors::file_name(cell))).ok()?;
-        let cooked = CookedCell::from_bytes(&bytes).ok()?;
-        let mut st = CookedStats { file_bytes: bytes.len(), ..Default::default() };
+        let (cooked, file_bytes) = CookedCell::from_file(&dir.join("interiors").join(nvv_cooked::interiors::file_name(cell))).ok()?;
+        let mut st = CookedStats { file_bytes, ..Default::default() };
         let tex_ids: Vec<Option<usize>> = cooked
             .textures
             .iter()
@@ -260,6 +259,10 @@ pub struct CellLoad {
     pub textures: Vec<(String, Option<Vec<u8>>)>,
     pub file_bytes: usize,
     pub read_ms: f32,
+    /// A big interior's batches, still being read: they come one at a time as the
+    /// reader goes on (`cooked.batches` starts empty) and the stream ends when the
+    /// sender is gone. None: every batch is in `cooked.batches`.
+    pub stream: Option<Receiver<nvv_cooked::Batch>>,
 }
 
 /// Reads and parses one cooked cell; None when there is no file for it (or it is damaged).
@@ -275,14 +278,16 @@ pub fn read_in(dir: &Path, sub: &str, world: u32, grid: (i32, i32), known: Optio
 /// Texture files are read by this many threads at once: opening many small files one after
 /// the other on the memory card is what makes a cell slow to read.
 const TEXTURE_READERS: usize = 3;
+/// Texture bytes one cell's read holds ahead of its upload, at most; the rest is read
+/// as it is uploaded [design: about the size of an exterior cell's whole set].
+const TEXTURE_READ_AHEAD_BYTES: usize = 6 * 1024 * 1024;
 /// A texture reader thread's stack: a file read and a Vec, far below the 2 MiB default.
 const READER_STACK: usize = 128 * 1024;
 
 /// Reads one cooked file of `dir/sub` and the textures it names that are not `known`.
 fn read_path(dir: &Path, path: &Path, grid: (i32, i32), known: Option<&Mutex<HashSet<String>>>) -> Option<CellLoad> {
     let t = Instant::now();
-    let bytes = std::fs::read(path).ok()?;
-    let mut cooked = CookedCell::from_bytes(&bytes).ok()?;
+    let (mut cooked, file_bytes) = CookedCell::from_file(path).ok()?;
     if cooked.heights.is_some() {
         for batch in &mut cooked.batches {
             if matches!(batch.tier, Tier::TerrainBase | Tier::TerrainLayer) {
@@ -290,9 +295,80 @@ fn read_path(dir: &Path, path: &Path, grid: (i32, i32), known: Option<&Mutex<Has
             }
         }
     }
+    let textures = read_textures(dir, &cooked, known);
+    Some(CellLoad { grid, cooked, textures, file_bytes, read_ms: t.elapsed().as_secs_f32() * 1000.0, stream: None })
+}
+
+/// Batches a streamed read holds ahead of the upload, at most (a batch is at most a few
+/// MiB: 65,536 vertices).
+const STREAM_AHEAD: usize = 3;
+/// The streamed reader's own thread's stack.
+const STREAM_STACK: usize = 256 * 1024;
+/// Files bigger than this are read streamed (`read_streamed`).
+pub const STREAM_FILE_BYTES: u64 = 4 * 1024 * 1024;
+
+/// A big file's read on a thread of its own: the head and textures first (sent through
+/// `tx` as a [`CellLoad`] with an empty batch list), then its batches one at a time through
+/// [`CellLoad::stream`], at most [`STREAM_AHEAD`] waiting, each freed once uploaded. A
+/// whole read big interior held its unpacked batches until the upload was done: 25 to
+/// 35 MiB on top of a heap already at 265 MiB (FriendshipMetro02, 13.4 MiB packed, out of
+/// memory on entering, device log 2026-12-09; zcChevyToVernon, 8.6 MiB, 289 of 300 MiB).
+/// Its own thread, not a worker's: it waits on the upload, and the two workers must not.
+/// Err: the thread could not be made (read it whole instead).
+fn read_streamed(dir: PathBuf, path: PathBuf, grid: (i32, i32), known: Arc<Mutex<HashSet<String>>>, tx: Sender<((i32, i32), Option<CellLoad>)>) -> Result<(), ()> {
+    let run = move || {
+        let t = Instant::now();
+        let opened = nvv_cooked::CookedCell::open(&path).and_then(|(mut r, size)| {
+            let (cooked, n) = nvv_cooked::CookedCell::read_head(&mut r)?;
+            Ok((r, size, cooked, n))
+        });
+        let Ok((mut r, file_bytes, cooked, n)) = opened else {
+            let _ = tx.send((grid, None));
+            return;
+        };
+        let textures = read_textures(&dir, &cooked, Some(&known));
+        let (btx, brx) = std::sync::mpsc::sync_channel(STREAM_AHEAD);
+        let load = CellLoad { grid, cooked, textures, file_bytes, read_ms: t.elapsed().as_secs_f32() * 1000.0, stream: Some(brx) };
+        if tx.send((grid, Some(load))).is_err() {
+            return;
+        }
+        for _ in 0..n {
+            let Ok(mut b) = nvv_cooked::CookedCell::read_batch(&mut r) else { break };
+            if matches!(b.tier, Tier::TerrainBase | Tier::TerrainLayer) {
+                rebase_land_uvs(&mut b.vertices);
+            }
+            // Gone: the room was left before it was in.
+            if btx.send(b).is_err() {
+                break;
+            }
+        }
+    };
+    std::thread::Builder::new().name("nv_bigread".into()).stack_size(STREAM_STACK).spawn(run).map(|_| ()).map_err(|_| ())
+}
+
+/// The textures `cooked` names that are not `known`, read (up to the read-ahead cap).
+fn read_textures(dir: &Path, cooked: &CookedCell, known: Option<&Mutex<HashSet<String>>>) -> Vec<(String, Option<Vec<u8>>)> {
     let names: Vec<&String> = cooked.textures.iter().filter(|n| !known.is_some_and(|k| k.lock().unwrap().contains(*n))).collect();
-    let read = |chunk: &[&String]| -> Vec<(String, Option<Vec<u8>>)> { chunk.iter().map(|n| ((*n).clone(), nvv_cooked::read_texture(dir, n))).collect() };
-    let textures = if names.len() < 8 {
+    // Texture bytes held from the read until the upload are capped: a big cell's whole set
+    // read ahead sat on top of everything else (FriendshipMetro02, 13.4 MiB, ran the heap
+    // out while its textures were read: crash dump 2026-12-08). What is past the cap is
+    // left unread here and read one at a time as it is uploaded (`texture_from`'s fallback).
+    let held = std::sync::atomic::AtomicUsize::new(0);
+    let read = |chunk: &[&String]| -> Vec<(String, Option<Vec<u8>>)> {
+        chunk
+            .iter()
+            .map(|n| {
+                use std::sync::atomic::Ordering::Relaxed;
+                if held.load(Relaxed) >= TEXTURE_READ_AHEAD_BYTES {
+                    return ((*n).clone(), None);
+                }
+                let bytes = nvv_cooked::read_texture(dir, n);
+                held.fetch_add(bytes.as_ref().map_or(0, Vec::len), Relaxed);
+                ((*n).clone(), bytes)
+            })
+            .collect()
+    };
+    if names.len() < 8 {
         read(&names)
     } else {
         // The readers on small stacks (a file read needs little), and a chunk read here
@@ -312,8 +388,7 @@ fn read_path(dir: &Path, path: &Path, grid: (i32, i32), known: Option<&Mutex<Has
             here.extend(handles.into_iter().flat_map(|h| h.join().unwrap_or_default()));
             here
         })
-    };
-    Some(CellLoad { grid, cooked, textures, file_bytes: bytes.len(), read_ms: t.elapsed().as_secs_f32() * 1000.0 })
+    }
 }
 
 #[cfg(test)]
@@ -406,6 +481,14 @@ pub struct CookedWorld {
     queue: VecDeque<CellLoad>,
     uploading: Option<Uploading>,
     pub stats: StreamStats,
+    /// Distant LOD only: cells whose objects (and trees) are no longer drawn far off, as a
+    /// loaded cell's are not: what stood there is gone (Fallout 3's TriggerLODApocalypse,
+    /// Megaton destroyed).
+    pub lod_hidden: HashSet<(i32, i32)>,
+    /// Distant LOD only: squares kept loaded besides those around the camera (a far view
+    /// the game is staged for: Megaton seen from Tenpenny Tower's roof). Empty most of
+    /// the time; squares leave with the camera's ring once it is cleared.
+    pub vista: HashSet<(i32, i32)>,
 }
 
 impl CookedWorld {
@@ -439,6 +522,8 @@ impl CookedWorld {
             rx,
             queue: VecDeque::new(),
             uploading: None,
+            lod_hidden: HashSet::new(),
+            vista: HashSet::new(),
             stats: StreamStats::default(),
         }
     }
@@ -499,7 +584,7 @@ impl CookedWorld {
             .cells
             .keys()
             .copied()
-            .filter(|g| (g.0 - centre.0).abs() > self.cfg.unload_radius * st || (g.1 - centre.1).abs() > self.cfg.unload_radius * st)
+            .filter(|g| ((g.0 - centre.0).abs() > self.cfg.unload_radius * st || (g.1 - centre.1).abs() > self.cfg.unload_radius * st) && !self.vista.contains(g))
             .collect();
         for g in far {
             if let Some(cell) = self.cells.remove(&g) {
@@ -520,6 +605,14 @@ impl CookedWorld {
                 }
             }
         }
+        // The far view's squares, after the ring around the camera.
+        for &g in &self.vista {
+            let busy = self.uploading.as_ref().is_some_and(|u| u.load.grid == g) || self.queue.iter().any(|l| l.grid == g);
+            if !self.cells.contains_key(&g) && !self.pending.contains(&g) && !self.missing.contains(&g) && !busy {
+                let (dx, dy) = ((g.0 - centre.0) / st.max(1), (g.1 - centre.1) / st.max(1));
+                wanted.push((1_000_000 + dx * dx + dy * dy, g));
+            }
+        }
         wanted.sort();
         let in_flight = self.pending.len() + self.queue.len() + usize::from(self.uploading.is_some());
         for (_, g) in wanted.into_iter().take(self.cfg.max_in_flight.saturating_sub(in_flight)) {
@@ -531,6 +624,10 @@ impl CookedWorld {
                 Kind::Interior(cell) => dir.join(folder).join(nvv_cooked::interiors::file_name(cell)),
                 _ => nvv_cooked::cell_path(&dir, folder, world, g),
             };
+            let big = matches!(self.kind, Kind::Interior(_)) && std::fs::metadata(&path).is_ok_and(|m| m.len() > STREAM_FILE_BYTES);
+            if big && read_streamed(dir.clone(), path.clone(), g, known.clone(), tx.clone()).is_ok() {
+                continue;
+            }
             spawn(Box::new(move || {
                 let load = read_path(&dir, &path, g, Some(&known));
                 let _ = tx.send((g, load));
@@ -560,7 +657,8 @@ impl CookedWorld {
             if self.uploading.is_none() {
                 // Nearest queued cell still wanted; drop the ones the camera left behind.
                 let reach = self.cfg.unload_radius * st;
-                self.queue.retain(|l| (l.grid.0 - centre.0).abs() <= reach && (l.grid.1 - centre.1).abs() <= reach);
+                let vista = &self.vista;
+                self.queue.retain(|l| ((l.grid.0 - centre.0).abs() <= reach && (l.grid.1 - centre.1).abs() <= reach) || vista.contains(&l.grid));
                 let Some(i) = (0..self.queue.len()).min_by_key(|&i| {
                     let g = self.queue[i].grid;
                     (g.0 - centre.0).pow(2) + (g.1 - centre.1).pow(2)
@@ -580,6 +678,9 @@ impl CookedWorld {
                     })
                     .collect();
                 self.stats.totals = st;
+                let mut load = load;
+                // The texture bytes are on the GPU now: not held while the batches go up.
+                load.textures = Vec::new();
                 let mut cell = new_cell(&load.cooked);
                 cell.tex_ids = retain_cell_textures(r, &tex_ids);
                 tex_changed = true;
@@ -587,11 +688,26 @@ impl CookedWorld {
                 continue;
             }
             let u = self.uploading.as_mut().unwrap();
+            if u.next >= u.load.cooked.batches.len() {
+                // A streamed read's next batch, if it has come; wait for it otherwise.
+                if let Some(rx) = &u.load.stream {
+                    match rx.try_recv() {
+                        Ok(b) => u.load.cooked.batches.push(b),
+                        Err(std::sync::mpsc::TryRecvError::Empty) => break,
+                        Err(std::sync::mpsc::TryRecvError::Disconnected) => u.load.stream = None,
+                    }
+                    continue;
+                }
+            }
             if u.next < u.load.cooked.batches.len() {
                 let origin = Vec3::from(u.load.cooked.origin);
                 let mut st = std::mem::take(&mut self.stats.totals);
                 upload_batch(r, &mut u.cell, origin, &u.load.cooked.batches[u.next], &u.tex_ids, &mut st);
                 self.stats.totals = st;
+                // On the GPU now: its bytes are not held until the whole cell is up.
+                let b = &mut u.load.cooked.batches[u.next];
+                b.vertices = Vec::new();
+                b.indices = Vec::new();
                 u.next += 1;
             } else {
                 let done = self.uploading.take().unwrap();
@@ -695,11 +811,12 @@ pub fn draw_world(
             r.draw(&b.part, &cell.matrix, false);
         }
     }
+    let gone = |g: (i32, i32)| near.is_loaded(g) || lod.is_some_and(|l| l.lod_hidden.contains(&g));
     let lod_object_shown = |sq: &Cell, b: &Batch| -> bool {
         if b.cell == nvv_cooked::NO_CELL {
-            !(0..4).any(|dx| (0..4).any(|dy| near.is_loaded((sq.grid.0 + dx, sq.grid.1 + dy))))
+            !(0..4).any(|dx| (0..4).any(|dy| gone((sq.grid.0 + dx, sq.grid.1 + dy))))
         } else {
-            !near.is_loaded((sq.grid.0 + (b.cell >> 2) as i32, sq.grid.1 + (b.cell & 3) as i32))
+            !gone((sq.grid.0 + (b.cell >> 2) as i32, sq.grid.1 + (b.cell & 3) as i32))
         }
     };
     if let Some(lod) = lod {

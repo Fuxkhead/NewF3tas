@@ -267,7 +267,7 @@ impl IdleDriver {
             // take turns with it. Without it the crucified stood on the ground between
             // those (device log 2026-12-01: only `specialidle_nvcrucified*` one-shots).
             let (cross_bases, hang_idle) = self.cross.get_or_insert_with(|| {
-                let bases = g.data.edids.iter().filter(|(k, _)| k.contains("crucifix")).map(|(_, v)| *v).collect();
+                let bases = g.data.edid_of.iter().filter(|(_, e)| e.to_ascii_lowercase().contains("crucifix")).map(|(&f, _)| f).collect();
                 (bases, g.data.by_edid("DynamicIdle_NVCrucifiedIdle"))
             });
             let hang = *hang_idle;
@@ -432,7 +432,8 @@ impl IdleDriver {
         if let Some((r, _)) = self.runs.get_mut(&i) {
             if r.idle == idle.0 && source != IdleSource::Gesture {
                 r.again();
-                return Some(format!("idle: {actor} plays {idle} again: not started over ({source:?})"));
+                // Said every frame a package asks again (36,000 log lines in 17 minutes).
+                return None;
             }
         }
         let passes = match (def.loop_min, def.loop_max) {

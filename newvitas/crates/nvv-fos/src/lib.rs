@@ -135,7 +135,7 @@ pub fn import(bytes: &[u8], cosave: Option<&[u8]>, state: &State, cooked: &Path,
             .refs
             .values()
             .filter(|r| r.cell == Some(FormId(cell)))
-            .filter_map(|r| r.teleport.as_ref())
+            .filter_map(|r| r.teleport())
             .find(|t| state.1.refs.get(&t.door).and_then(|d| d.cell).and_then(|c| state.1.world_of(c)) == Some(FormId(WASTELAND_NV)))
             .map_or(feet, |t| glam::Vec3::from(t.pos)),
     };

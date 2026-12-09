@@ -247,7 +247,7 @@ pub fn cook_terminals(lo: &LoadOrder, schema: &fnv_esm::Schema, ix: &fnv_world::
     format!("terminals: {n} placed")
 }
 
-/// Cooks `actors/activators.txt`: every placed activator (ACTI) with a name in the Mojave
+/// Cooks `actors/activators.txt`: every placed activator (ACTI, TACT) with a name in the Mojave
 /// and the cooked interiors, as `<REF> <W|I><space> <x> <y> <z> <name>` a line: what the
 /// player can activate (the Vit-o-matic Vigor Tester of the opening, switches, radios),
 /// through NVForever's `Game::activate` on the Vita.
@@ -265,7 +265,10 @@ pub fn cook_activators(lo: &LoadOrder, schema: &fnv_esm::Schema, ix: &fnv_world:
         };
         let Some(p) = fnv_world::placed::placement(lo, schema, r) else { continue };
         let Some(base) = p.base else { continue };
-        if forms.sig(FormId(base)) != Some(*b"ACTI") {
+        // Talking activators too (an intercom: GNR's front door, Tenpenny Tower's gate),
+        // talked to through NVForever's `Game::activate` (playtest 2026-12-09: GNR's
+        // intercom could not be used).
+        if !matches!(forms.sig(FormId(base)), Some(s) if &s == b"ACTI" || &s == b"TACT") {
             continue;
         }
         if p.flags & fnv_world::placed::ref_flags::DELETED != 0 {

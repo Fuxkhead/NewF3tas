@@ -199,9 +199,66 @@ impl ObjectDriver {
         }
     }
 
+    /// The animated object a shot from `from` along `dir` (unit) strikes first within `max`
+    /// units: (reference, distance, where). Tested against each shown object's box at its
+    /// placement (its rest pose; a target's board swung over stays inside it). Shots struck
+    /// only loose objects before: Fallout 3's BB gun targets in Vault 101 (Fallout3.esm
+    /// SCPT 000304D8, OnHitWith) are animated and never counted (2026-12-06). Doors and the
+    /// objects with no box are left out.
+    pub fn shot(&self, from: Vec3, dir: Vec3, max: f32) -> Option<(u32, f32, Vec3)> {
+        let mut best: Option<(u32, f32, Vec3)> = None;
+        for &i in &self.here {
+            if self.hidden[i] {
+                continue;
+            }
+            let o = &self.objs.objs[i];
+            if o.kind == Kind::Door {
+                continue;
+            }
+            let m = &self.objs.models[o.model];
+            let (lo, hi) = (Vec3::from(m.min), Vec3::from(m.max));
+            if !(hi - lo).cmpgt(Vec3::ZERO).all() {
+                continue;
+            }
+            let inv = self.worlds[i].inverse();
+            let a = inv.transform_point3(from);
+            let d = inv.transform_vector3(dir);
+            // Slabs, in the object's own space (its scale in the transform: t stays in
+            // world units as d keeps the world length's share).
+            let (mut t0, mut t1) = (0.0f32, max);
+            let mut hit = true;
+            for k in 0..3 {
+                if d[k].abs() < 1e-6 {
+                    if a[k] < lo[k] || a[k] > hi[k] {
+                        hit = false;
+                        break;
+                    }
+                    continue;
+                }
+                let (mut n, mut f) = ((lo[k] - a[k]) / d[k], (hi[k] - a[k]) / d[k]);
+                if n > f {
+                    std::mem::swap(&mut n, &mut f);
+                }
+                t0 = t0.max(n);
+                t1 = t1.min(f);
+                if t0 > t1 {
+                    hit = false;
+                    break;
+                }
+            }
+            if hit && best.is_none_or(|b| t0 < b.1) {
+                best = Some((o.form_id, t0, from + dir * t0));
+            }
+        }
+        best
+    }
+
     /// The collision triangles of the objects near `feet` as they stand now (a swinging
-    /// door's leaf left out), added to `out`.
-    pub fn walls(&self, actors: &mut ActorSet, feet: Vec3, out: &mut Vec<[Vec3; 3]>) {
+    /// door's leaf left out), added to `out`. Returns, for each object with collision near
+    /// the feet: its reference, the triangles added, whether its pose was there to place
+    /// them by, and the top of those under the feet (for the log).
+    pub fn walls(&self, actors: &mut ActorSet, feet: Vec3, out: &mut Vec<[Vec3; 3]>) -> Vec<(u32, usize, bool, Option<f32>)> {
+        let mut told = Vec::new();
         for (k, &i) in self.here.iter().enumerate() {
             if self.hidden[i] {
                 continue;
@@ -211,13 +268,29 @@ impl ObjectDriver {
             if m.colls.is_empty() {
                 continue;
             }
-            let size = (Vec3::from(m.max) - Vec3::from(m.min)).length() * 0.5 * o.scale;
-            let centre = self.worlds[i].transform_point3((Vec3::from(m.min) + Vec3::from(m.max)) * 0.5);
-            if centre.distance(feet) > SOLID_NEAR + size {
+            // Its reach from its own origin, which it turns about: its bounds are its rest
+            // pose's, and a part swung out leaves them (the Rivet City bridge's walkway,
+            // swung 90 degrees about its pivot, was 5,000 units from the bounds' middle
+            // while the player stood on it: never solid, device log 2026-12-09).
+            let mut reach = 0.0f32;
+            for x in [m.min[0], m.max[0]] {
+                for y in [m.min[1], m.max[1]] {
+                    for z in [m.min[2], m.max[2]] {
+                        reach = reach.max(Vec3::new(x, y, z).length());
+                    }
+                }
+            }
+            let reach = reach * o.scale;
+            let origin = self.worlds[i].w_axis.truncate();
+            if origin.distance(feet) > SOLID_NEAR + reach {
                 continue;
             }
-            let Some(bones) = actors.object_bones(k) else { continue };
+            let Some(bones) = actors.object_bones(k) else {
+                told.push((o.form_id, 0, false, None));
+                continue;
+            };
             let loose = self.anims.loose_bones(&self.objs, i);
+            let before = out.len();
             for (b, tris) in &m.colls {
                 if loose.contains(b) {
                     continue;
@@ -227,6 +300,18 @@ impl ObjectDriver {
                     out.push(t.map(|v| w.transform_point3(Vec3::from(v))));
                 }
             }
+            // The highest point of the added triangles within a step of the feet across.
+            let under = out[before..]
+                .iter()
+                .filter(|t| {
+                    let (lo, hi) = (t[0].min(t[1]).min(t[2]), t[0].max(t[1]).max(t[2]));
+                    feet.x >= lo.x - 30.0 && feet.x <= hi.x + 30.0 && feet.y >= lo.y - 30.0 && feet.y <= hi.y + 30.0
+                })
+                .map(|t| t[0].z.max(t[1].z).max(t[2].z))
+                .filter(|z| *z < feet.z + 60.0)
+                .fold(None, |a: Option<f32>, z| Some(a.map_or(z, |a| a.max(z))));
+            told.push((o.form_id, out.len() - before, true, under));
         }
+        told
     }
 }

@@ -206,6 +206,18 @@ impl crate::gamelayer::GameLayer {
 }
 
 impl crate::gamelayer::GameLayer {
+    /// A script's SetGlobalTimeMultiplier: the whole game's speed (1 unset) and whether
+    /// sounds keep their own speed (keepSoundUnchanged).
+    pub fn script_time(&self) -> (f32, bool) {
+        let crate::gamelayer::GameLayer::Running(g, ..) = self else { return (1.0, false) };
+        match g.ui.time_multiplier {
+            Some(m) if m.is_finite() && m > 0.0 => ((m as f32).clamp(0.05, 4.0), g.ui.time_keeps_sound),
+            _ => (1.0, false),
+        }
+    }
+}
+
+impl crate::gamelayer::GameLayer {
     /// How fast the world runs for Turbo [NVForever magic-archetypes.md §2]: 0.5 while the
     /// player's Turbo actor value is above 0 (the player keeps full speed), else 1.
     pub fn turbo_scale(&mut self) -> f32 {

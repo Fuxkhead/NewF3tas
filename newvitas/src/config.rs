@@ -24,7 +24,11 @@ pub const GROW_STEPS: [u32; 9] = [125 * MIB, 64 * MIB, 32 * MIB, 16 * MIB, 8 * M
 /// beside it, about 15 left now). 2026-12-02: a new game ran out at 281 of 292 MiB walking
 /// in Goodsprings again; the game data was cut instead (NVForever's maps read in bulk, the
 /// scripts' source and bytes left out of game.snap: 248 -> 209 MiB on the PC, nvv-snapsize).
-pub const NEWLIB_HEAP: u32 = 292 * MIB;
+/// 300 MiB since 2026-12-06: Tale of Two Wastelands' Capital Wasteland ran out at 272.6 of
+/// 292 MiB after 18 minutes (a 0.8 MiB block not found in the 19 left: the heap in pieces)
+/// while 21 MiB of main RAM lay free beside it all along; vitaGL's pool is held at the
+/// 35 MiB it got anyway (`GL_RAM_POOL`), so about 13 MiB stays free for threads.
+pub const NEWLIB_HEAP: u32 = 300 * MIB;
 /// Main-thread stack size read by `vita-elf-create` (`sceUserMainThreadStackSize`): 2 MiB
 /// instead of the Vita OS's 256 KiB default, matching Rust std's assumption for deep
 /// `world::load` and `fnv-game` call trees.
@@ -38,6 +42,10 @@ pub const GL_CIRCULAR_POOL: u32 = 12 * MIB;
 /// usable GL RAM (up from 48 - 32 = 16 MiB) while freeing 12 MiB of main RAM.
 /// 40 since 2026-12-01: with 36 and the 16 MiB reserve below vitaGL got only 30 MiB, and it
 /// filled (30.0/30, VRAM 95/95) walking to Primm while 27 MiB of main RAM lay unused.
+/// 35 since 2026-12-06: what vitaGL got of the 40 asked for in every run (17 of it used in
+/// Tale of Two Wastelands), asked for outright so the bigger heap leaves the same pool.
+// Asked for 40 again: asked for 35 with the 300 MiB heap, vitaGL got 30 (device log
+// 2026-12-06, 18 MiB left free); 40 gives it the 35.
 pub const GL_RAM_POOL: u32 = 40 * MIB;
 /// Minimum USER_RW RAM kept outside vitaGL so `sceKernelCreateThread` stacks (audio, log,
 /// workers, `nv_texread`, `nv_film`) never fail on consoles without `DMR.skprx`. 6 MiB since

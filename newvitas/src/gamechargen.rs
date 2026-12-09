@@ -233,6 +233,16 @@ impl GameLayer {
                 let names = (0..7).map(|i| chargen::skill_name(g, chargen::special_code(i))).collect();
                 Sheet::Special { sheet, names }
             }
+            // The attributes page: the engine opens S.P.E.C.I.A.L. as the tag-skill menu
+            // with the rules in `g.ui.special` (ShowSPECIALBookMenuParams, SetSPECIALPoints,
+            // AddSPECIALPoints: `fnv_game::functions::ui`). Fallout 3's "You're SPECIAL!" book
+            // (Tale of Two Wastelands' CG01, `ssbmp 40`) showed the tag skills instead and its
+            // points were never given (2026-12-06).
+            menus::TAG_SKILLS if g.ui.special.is_some() => {
+                let sheet = SpecialSheet::for_menu(g);
+                let names = (0..7).map(|i| chargen::skill_name(g, chargen::special_code(i))).collect();
+                Sheet::Special { sheet, names }
+            }
             menus::TAG_SKILLS => {
                 let sheet = TagSheet::for_menu(g);
                 let rows: Vec<(u16, String)> = sheet.skills.iter().map(|&c| (c, chargen::skill_name(g, c))).collect();

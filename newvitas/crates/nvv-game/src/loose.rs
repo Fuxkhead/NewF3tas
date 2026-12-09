@@ -211,6 +211,14 @@ impl LooseSet {
                 taken: false,
             });
         }
+        // Grown by pushing, a list holds up to twice what it uses: the 119266 objects of
+        // Tale of Two Wastelands left about 1.5 MiB spare (2026-12-06).
+        set.objs.shrink_to_fit();
+        for v in set.by.values_mut() {
+            v.shrink_to_fit();
+        }
+        set.models.shrink_to_fit();
+        set.names.shrink_to_fit();
         set
     }
 

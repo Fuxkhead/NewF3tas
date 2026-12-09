@@ -67,6 +67,10 @@ const CLIP_KEYS: [(&str, &str, Option<&str>); 10] = [
     ("reload ", "fp_reloadstart", Some("fp_reload")),
 ];
 
+/// A point light this near the eye (the Pip-Boy's, 30 units below it) is drawn as a lift of
+/// the hands; one further off keeps its place in the rig's space [design].
+const NEAR_EYE_LIGHT: f32 = 100.0;
+
 pub struct FirstPersonRig {
     set: ActorSet,
     len: [f32; 10],
@@ -280,7 +284,8 @@ impl FirstPersonRig {
     /// Draws the arms over what is on screen (their own depth), `width` × `height` pixels,
     /// for a view looking along `dir` (z up) lit by `light`; `offset` moves them in the
     /// view's (right, up, forward) units (the walking sway).
-    pub fn draw(&mut self, r: &mut Renderer, width: f32, height: f32, dir: Vec3, light: &Lighting, offset: Vec3) {
+    /// `world_eye` is the player's eye in the world, where `light`'s point light is placed.
+    pub fn draw(&mut self, r: &mut Renderer, width: f32, height: f32, dir: Vec3, light: &Lighting, offset: Vec3, world_eye: Vec3) {
         let i = self.pose as usize;
         let Some(cam) = self.set.bone_world(i, "Camera1st").map(|m| m.transform_point3(Vec3::ZERO)) else { return };
         // Down the sights the gun comes up onto the eye (the rig sits at the origin: its
@@ -304,10 +309,19 @@ impl FirstPersonRig {
         l.sun_dir = Vec3::new(s.dot(right), s.dot(f), s.dot(up)).normalize_or(Vec3::Z);
         l.fog_near = 100000.0;
         l.fog_far = 200000.0;
-        // The hands and the weapon take the point light at the eye as a lift of their own
-        // (the rig's space has the eye at its origin).
+        // The point light in the rig's space. The Pip-Boy's light (at the eye) lifts the hands
+        // and the weapon from just ahead of the eye, as before; any other (a blast's flash)
+        // keeps its place and reach, so a blast far off no longer lights the hands at full
+        // strength: every blast within 12,000 units lit them, Point Lookout's scripted ones
+        // every second or two (device log 2026-12-07, "flash on the player").
         if l.point[3] > 0.0 {
-            l.point = [eye.x, eye.y + 20.0, eye.z + 10.0, l.point[3]];
+            let d = Vec3::new(l.point[0], l.point[1], l.point[2]) - world_eye;
+            l.point = if d.length() < NEAR_EYE_LIGHT {
+                [eye.x, eye.y + 20.0, eye.z + 10.0, l.point[3]]
+            } else {
+                let p = eye + Vec3::new(d.dot(right), d.dot(f), d.dot(up));
+                [p.x, p.y, p.z, l.point[3]]
+            };
         }
         r.begin_overlay();
         self.set.draw(r, PLACE, &vp, &[Vec4::ZERO; 6], eye, &l, 0.0, &|_| {});

@@ -43,20 +43,53 @@ impl Vfs {
             .iter()
             .map(|s| s.to_string())
             .collect();
+        // The archives in the Data folder, as named on disk: a plugin's own are every
+        // `<plugin>.bsa` and `<plugin> - *.bsa`, as the game loads them (NVForever
+        // `fnv_vfs::Vfs::archive_order`). Only `- Main` and `- Sounds` were taken before,
+        // which left out Tale of Two Wastelands' `Fallout3 - Meshes.bsa` and its other
+        // archives: a third of Fallout 3's models and textures were not cooked (the Vault
+        // 101 playpen, its gate and doors invisible, 2026-12-05).
+        let on_disk: Vec<String> = std::fs::read_dir(data_dir)
+            .map(|rd| rd.flatten().filter(|e| e.path().is_file()).map(|e| e.file_name().to_string_lossy().into_owned()).filter(|n| n.to_ascii_lowercase().ends_with(".bsa")).collect())
+            .unwrap_or_default();
+        let is_sound = |n: &str| {
+            let l = n.to_ascii_lowercase();
+            l.ends_with(" - sounds.bsa") || l.ends_with(" - sound.bsa") || l.contains(" - voices")
+        };
+        let mut sounds: Vec<String> = Vec::new();
         for p in plugins.iter().skip(1) {
-            let stem = p.rsplit_once('.').map_or(*p, |(s, _)| s);
-            names.push(format!("{stem} - Main.bsa"));
-            // A mod's own archive is often named after its plugin alone (`MyMod.bsa`).
-            names.push(format!("{stem}.bsa"));
+            let stem = p.rsplit_once('.').map_or(*p, |(s, _)| s).to_ascii_lowercase();
+            let mut own: Vec<String> = on_disk
+                .iter()
+                .filter(|n| {
+                    let l = n.to_ascii_lowercase();
+                    l == format!("{stem}.bsa") || l.starts_with(&format!("{stem} - "))
+                })
+                .filter(|n| !names.iter().chain(&sounds).any(|k| k.eq_ignore_ascii_case(n)))
+                .cloned()
+                .collect();
+            // `- Main` first, the plugin-named one after it, then the rest by name.
+            own.sort_by_key(|n| {
+                let l = n.to_ascii_lowercase();
+                (if l.ends_with(" - main.bsa") { 0 } else if l == format!("{stem}.bsa") { 1 } else { 2 }, l)
+            });
+            for n in own {
+                if is_sound(&n) {
+                    sounds.push(n);
+                } else {
+                    names.push(n);
+                }
+            }
         }
         // Sound archives last: they hold only `sound\`, nothing else to shadow.
         names.push("Fallout - Sound.bsa".to_string());
-        for p in plugins.iter().skip(1) {
-            let stem = p.rsplit_once('.').map_or(*p, |(s, _)| s);
-            names.push(format!("{stem} - Sounds.bsa"));
-        }
+        names.extend(sounds);
         let loose = loose_data().then(|| data_dir.to_path_buf());
-        Vfs { archives: names.iter().filter_map(|n| fnv_bsa::Archive::open(data_dir.join(n)).ok()).collect(), loose }
+        let archives: Vec<fnv_bsa::Archive> = names.iter().filter_map(|n| fnv_bsa::Archive::open(data_dir.join(n)).ok()).collect();
+        if std::env::var("NVV_LIST_ARCHIVES").is_ok() || plugins.len() > 10 {
+            eprintln!("archives read ({} of {} named): {:?}", archives.len(), names.len(), names);
+        }
+        Vfs { archives, loose }
     }
 
     /// A loose file under the Data folder (`meshes\x.nif`), when this cook reads them.
@@ -638,7 +671,15 @@ impl<'a> Cooker<'a> {
                 let d = [model.max[0] - model.min[0], model.max[1] - model.min[1], model.max[2] - model.min[2]];
                 (d[0] * d[0] + d[1] * d[1] + d[2] * d[2]).sqrt() * 0.5 * p.scale.abs()
             };
-            let tier = if radius < SMALL_RADIUS {
+            // Buildings and walls (`meshes\architecture\`) are drawn to the fog however small
+            // each piece is, as the original keeps them while their cell is loaded: Megaton's
+            // walls are made of many small sheets, and as Small pieces they went out of sight
+            // 3,500 units off and came back as the player stepped closer (device video
+            // 2026-12-07).
+            let building = path.to_ascii_lowercase().replace('/', "\\").contains("architecture\\");
+            let tier = if building {
+                Tier::Large
+            } else if radius < SMALL_RADIUS {
                 Tier::Small
             } else if radius < MEDIUM_RADIUS {
                 Tier::Medium
@@ -951,7 +992,12 @@ impl<'a> Cooker<'a> {
     /// Writes `water/water.txt` for a worldspace: its water types and every exterior cell
     /// whose water surface lies above some of its land (`nvv_cooked::water`).
     pub fn cook_water(&mut self, world: u32) -> std::io::Result<WaterStats> {
-        use nvv_cooked::water::{WaterCell, WaterData, WaterLook};
+        self.cook_water_to(world, "water.txt")
+    }
+
+    /// [`Cooker::cook_water`] into `water/<file>` (another worldspace's: `water_<world>.txt`).
+    pub fn cook_water_to(&mut self, world: u32, file: &str) -> std::io::Result<WaterStats> {
+        use nvv_cooked::water::{WaterCell, WaterData};
         use nvv_esm::sky as esm;
         let mut stats = WaterStats::default();
         let wrld = self.store.get(world)?.ok_or_else(|| std::io::Error::new(std::io::ErrorKind::NotFound, "worldspace"))?;
@@ -978,7 +1024,41 @@ impl<'a> Cooker<'a> {
                 let look = match type_index.get(&ty) {
                     Some(known) => *known,
                     None => {
-                        let look = self.store.get(ty)?.and_then(|r| esm::water_type(&r)).map(|w| {
+                        let look = self.water_look(ty, &mut data)?;
+                        type_index.insert(ty, look);
+                        look
+                    }
+                };
+                let Some(look) = look else { continue };
+                data.cells.push(WaterCell { grid: (x, y), height, look });
+            }
+        }
+        // Every other water type, for a script's RemapWaterType to turn to (Broken Steel's
+        // clean Potomac): only its look, no cell names it.
+        if !data.cells.is_empty() {
+            let all: Vec<u32> = self.store.of_type(b"WATR").map(|l| l.form_id).collect();
+            for ty in all {
+                if !type_index.contains_key(&ty) {
+                    let look = self.water_look(ty, &mut data)?;
+                    type_index.insert(ty, look);
+                }
+            }
+        }
+        data.forms = type_index.iter().filter_map(|(&f, l)| l.map(|l| (l, f))).collect();
+        data.forms.sort();
+        stats.cells_written = data.cells.len();
+        stats.types = data.types.len();
+        let dir = self.out.join("water");
+        std::fs::create_dir_all(&dir)?;
+        std::fs::write(dir.join(file), data.write())?;
+        Ok(stats)
+    }
+
+    /// Water type `ty`'s look added to `data` (its index), or None when it is not one.
+    fn water_look(&mut self, ty: u32, data: &mut nvv_cooked::water::WaterData) -> std::io::Result<Option<u16>> {
+        use nvv_cooked::water::WaterLook;
+        use nvv_esm::sky as esm;
+        Ok(self.store.get(ty)?.and_then(|r| esm::water_type(&r)).map(|w| {
                             let noise = w.noise_texture.as_deref().and_then(|p| self.texture_skip(p, 0));
                             data.types.push(WaterLook {
                                 name: w.edid.clone().unwrap_or_else(|| format!("{ty:08X}")),
@@ -995,22 +1075,8 @@ impl<'a> Cooker<'a> {
                                 wind_direction: w.wind_direction,
                                 wind_speed: w.wind_speed,
                             });
-                            (data.types.len() - 1) as u16
-                        });
-                        type_index.insert(ty, look);
-                        look
-                    }
-                };
-                let Some(look) = look else { continue };
-                data.cells.push(WaterCell { grid: (x, y), height, look });
-            }
-        }
-        stats.cells_written = data.cells.len();
-        stats.types = data.types.len();
-        let dir = self.out.join("water");
-        std::fs::create_dir_all(&dir)?;
-        std::fs::write(dir.join("water.txt"), data.write())?;
-        Ok(stats)
+            (data.types.len() - 1) as u16
+        }))
     }
 }
 
@@ -1478,6 +1544,15 @@ impl<'a> Cooker<'a> {
         stats.interiors = data.interiors.len();
         stats.doors = data.doors.len();
         std::fs::write(self.out.join("interiors").join("interiors.txt"), data.write())?;
+        // Every image space, for a script's SetCellImageSpace.
+        let mut spaces = Vec::new();
+        let ids: Vec<u32> = self.store.of_type(b"IMGS").map(|l| l.form_id).collect();
+        for id in ids {
+            if let Some(g) = self.store.get(id)?.and_then(|r| nvv_esm::sky::image_space(&r)) {
+                spaces.push((id, to_grade(&g)));
+            }
+        }
+        std::fs::write(self.out.join("interiors").join(nvv_cooked::interiors::IMAGE_SPACES_FILE), nvv_cooked::interiors::write_image_spaces(&spaces))?;
         Ok(stats)
     }
 }

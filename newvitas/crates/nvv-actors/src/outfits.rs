@@ -9,6 +9,11 @@
 //!   armour,..|->`
 //! - `wear <ref> <armour> <layer|-> <flags>`: b covers the body, h the hands, t a hat, n
 //!   no hair, x no head.
+//! - `race <ref> <race> <head> <head under a hat|-> <head without hair|-> <body|-> <hands|->`:
+//!   the person as another race, for the people a script gives another's race
+//!   (`MatchRace`: Moira Brown turned ghoul in Power of the Atom; the people of Vault 101
+//!   who take the player's race, cooked for each playable race). Drawn when the game has
+//!   the person in that race (`fnv_game::appearance`).
 //! Which parts an armour covers is NVForever's resolution (`Resolver::resolve_wearing`:
 //! the biped slots, the hat hair) [NVForever docs/spec-notes/actors.md §2].
 
@@ -26,6 +31,9 @@ pub struct Dressers {
     /// Teammates (SetPlayerTeammate): they may wear any playable armour.
     pub teammates: HashSet<u32>,
     pub playable: Vec<u32>,
+    /// By reference: whose race a script gives it (`MatchRace source`; the player is
+    /// 0x14, any playable race).
+    pub race_sources: HashMap<u32, BTreeSet<u32>>,
 }
 
 impl Dressers {
@@ -35,6 +43,7 @@ impl Dressers {
         let gives: Vec<u16> = ["EquipItem", "UnequipItem", "AddItem", "RemoveItem"].iter().filter_map(|n| op(n)).collect();
         let strips = op("RemoveAllItems");
         let mates = op("SetPlayerTeammate");
+        let match_race = op("MatchRace");
         let (units, _) = fnv_script::unit::read_load_order(lo, schema);
         let mut users: HashMap<u32, Vec<u32>> = HashMap::new();
         for b in forms.bases.values() {
@@ -69,7 +78,15 @@ impl Dressers {
                     (None, fnv_script::unit::UnitOwner::Script { form }) if on.is_none() => users.get(form).cloned().unwrap_or_default(),
                     _ => continue,
                 };
-                if Some(opcode) == mates {
+                if Some(opcode) == match_race {
+                    if let Some(src) = item {
+                        for w in who {
+                            d.race_sources.entry(w).or_default().insert(src);
+                            // Drawn in layers: cooked as a dresser too.
+                            d.armour.entry(w).or_default();
+                        }
+                    }
+                } else if Some(opcode) == mates {
                     d.teammates.extend(who);
                 } else if Some(opcode) == strips {
                     for w in who {
@@ -87,6 +104,23 @@ impl Dressers {
         d.playable = forms.sigs.iter().filter(|(_, s)| *s == b"ARMO").filter(|(id, _)| forms.item(**id).is_some_and(|i| !i.non_playable)).map(|(id, _)| id.0).collect();
         d.playable.sort();
         d
+    }
+
+    /// The races person `r` may be given (`MatchRace`), not its own: the source's, or
+    /// every playable adult race when the source is the player.
+    pub fn races_for(&self, lo: &LoadOrder, schema: &fnv_esm::Schema, resolver: &Resolver, r: u32, own: u32) -> BTreeSet<u32> {
+        let mut out = BTreeSet::new();
+        for &src in self.race_sources.get(&r).into_iter().flatten() {
+            if src == 0x14 {
+                out.extend(resolver.actors.races.values().filter(|x| x.playable && !x.child).map(|x| x.id.0));
+            } else if let Some(base) = fnv_world::placed::placement(lo, schema, src).and_then(|p| p.base) {
+                if let Ok(a) = resolver.resolve(FormId(base), FormId(src)) {
+                    out.insert(a.race.0);
+                }
+            }
+        }
+        out.remove(&own);
+        out
     }
 
     /// The armour person `r` (base `base`) may come to wear, if its clothes change at all.
@@ -125,33 +159,22 @@ fn spec(pt: &fnv_actor::resolve::Part, hair: Option<[u8; 3]>, skin: &Skin, face:
 /// Cooks person `r`'s layers and its armour layers (`candidates`); its lines of
 /// `outfits.txt`.
 #[allow(clippy::too_many_arguments)]
-pub fn layers(out: &mut crate::Out, resolver: &Resolver, base: u32, r: u32, sk: &nvv_mesh::actor::Skeleton, skel_path: &str, candidates: &BTreeSet<u32>, worn: &[FormId]) -> String {
+pub fn layers(out: &mut crate::Out, resolver: &Resolver, base: u32, r: u32, sk: &nvv_mesh::actor::Skeleton, skel_path: &str, candidates: &BTreeSet<u32>, worn: &[FormId], races: &BTreeSet<u32>) -> String {
     let Ok(bare) = resolver.resolve_wearing(FormId(base), FormId(r), Some(&[])) else { return String::new() };
-    let mut skin = crate::skin_of(out, &bare);
-    skin.shape = bare.shape_facegen(true);
-    let face = bare.parts.iter().find(|p| p.role == "head:head").and_then(|h| {
-        let fgts = bare.skin_fgts(true)?;
-        crate::face_texture(out, &h.model, h.texture.as_deref()?, &fgts)
-    });
-    if face.is_some() {
-        skin.head_mul = None;
-    }
-    let pick = |roles: &dyn Fn(&str) -> bool| -> Vec<PartSpec> { bare.parts.iter().filter(|p| roles(&p.role)).map(|p| spec(p, bare.hair_color, &skin, &face)).collect() };
-    let is_head = |r: &str| r.starts_with("head:") || r == "hair" || r == "head_part";
-    let head_parts = pick(&is_head);
-    let bald_parts = pick(&|r: &str| r.starts_with("head:") || r == "head_part");
-    let body_parts = pick(&|r: &str| r == "body:upper_body");
-    let hand_parts = pick(&|r: &str| r == "body:left_hand" || r == "body:right_hand");
-    let key = |what: &str| format!("outfit|{r:08X}|{what}|{skel_path}");
-    let head = out.model(&key("head"), sk, &head_parts, false, Some(&skin));
-    let Some(head) = head else { return String::new() };
-    let hat = out.model(&key("hat"), sk, &head_parts, true, Some(&skin));
-    let bald = out.model(&key("bald"), sk, &bald_parts, false, Some(&skin));
-    let body = if body_parts.is_empty() { None } else { out.model(&key("body"), sk, &body_parts, false, Some(&skin)) };
-    let hands = if hand_parts.is_empty() { None } else { out.model(&key("hands"), sk, &hand_parts, false, Some(&skin)) };
+    let Some(((head, hat, bald, body, hands), skin)) = person(out, &bare, r, sk, skel_path, "") else { return String::new() };
     let opt = |m: &Option<String>| m.clone().unwrap_or_else(|| "-".into());
+    let mut race_lines = String::new();
+    for &race in races {
+        let change = fnv_actor::resolve::Change { race: Some(FormId(race)), ..Default::default() };
+        let Ok(other) = resolver.resolve_changed(FormId(base), FormId(r), Some(&[]), None, change) else { continue };
+        if let Some(((h, t, b, y, n), _)) = person(out, &other, r, sk, skel_path, &format!("race{race:08X}|")) {
+            race_lines += &format!("race {r:08X} {race:08X} {h} {} {} {} {}\n", opt(&t), opt(&b), opt(&y), opt(&n));
+            out.bump("race layers");
+        }
+    }
     let worn_list = if worn.is_empty() { "-".to_string() } else { worn.iter().map(|w| format!("{:08X}", w.0)).collect::<Vec<_>>().join(",") };
     let mut text = format!("npc {r:08X} {head} {} {} {} {} {worn_list}\n", opt(&hat), opt(&bald), opt(&body), opt(&hands));
+    text += &race_lines;
     // The armour layers: worn skin shapes take the race's skin (not this person's tone, so
     // the layer is shared).
     let shared = Skin { head_mul: None, body_mul: None, hand_mul: None, shape: None, ..skin.clone() };
@@ -186,4 +209,32 @@ pub fn layers(out: &mut crate::Out, resolver: &Resolver, base: u32, r: u32, sk: 
         out.bump("outfit layers");
     }
     text
+}
+
+/// A person's head (as it is, under a hat, without hair), bare body and hands as cooked
+/// models, from its appearance `a` (`tag` keeps another race's apart), and its skin.
+#[allow(clippy::type_complexity)]
+fn person(out: &mut crate::Out, a: &fnv_actor::resolve::Appearance, r: u32, sk: &nvv_mesh::actor::Skeleton, skel_path: &str, tag: &str) -> Option<((String, Option<String>, Option<String>, Option<String>, Option<String>), Skin)> {
+    let mut skin = crate::skin_of(out, a);
+    skin.shape = a.shape_facegen(true);
+    let face = a.parts.iter().find(|p| p.role == "head:head").and_then(|h| {
+        let fgts = a.skin_fgts(true)?;
+        crate::face_texture(out, &h.model, h.texture.as_deref()?, &fgts)
+    });
+    if face.is_some() {
+        skin.head_mul = None;
+    }
+    let pick = |roles: &dyn Fn(&str) -> bool| -> Vec<PartSpec> { a.parts.iter().filter(|p| roles(&p.role)).map(|p| spec(p, a.hair_color, &skin, &face)).collect() };
+    let is_head = |r: &str| r.starts_with("head:") || r == "hair" || r == "head_part";
+    let head_parts = pick(&is_head);
+    let bald_parts = pick(&|r: &str| r.starts_with("head:") || r == "head_part");
+    let body_parts = pick(&|r: &str| r == "body:upper_body");
+    let hand_parts = pick(&|r: &str| r == "body:left_hand" || r == "body:right_hand");
+    let key = |what: &str| format!("outfit|{r:08X}|{tag}{what}|{skel_path}");
+    let head = out.model(&key("head"), sk, &head_parts, false, Some(&skin))?;
+    let hat = out.model(&key("hat"), sk, &head_parts, true, Some(&skin));
+    let bald = out.model(&key("bald"), sk, &bald_parts, false, Some(&skin));
+    let body = if body_parts.is_empty() { None } else { out.model(&key("body"), sk, &body_parts, false, Some(&skin)) };
+    let hands = if hand_parts.is_empty() { None } else { out.model(&key("hands"), sk, &hand_parts, false, Some(&skin)) };
+    Some(((head, hat, bald, body, hands), skin))
 }

@@ -99,6 +99,18 @@ pub const MIN_SPAN: f32 = 0.02;
 /// Where a map page looks: the picture's point at the page's middle (0..1 each way) and
 /// how much of the picture's width shows across the page (1: all of it). Moved by the
 /// fingers (`PipBoy::map_drag`, `PipBoy::map_pinch`), as a phone's map is.
+/// The local map as New Vitas draws it: the place around the player seen from straight
+/// above (north up) into a square picture, `half` units from its centre to its edges.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct LocalMap {
+    pub texture: usize,
+    /// Where its middle is, in the place's own coordinates.
+    pub centre: Vec3,
+    pub half: f32,
+    /// Drawn indoors (the interior's dots for the way).
+    pub interior: bool,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct MapView {
     pub cu: f32,
@@ -159,6 +171,14 @@ pub struct Art {
     pub map_icon_inv: [Option<usize>; 15],
     pub cursor: Option<usize>,
     pub node: Option<usize>,
+    /// The quest target's arrow: the HUD compass's (`ui/hud/compass_quest.dds`, the game's
+    /// `glow_hud_compass_objective_marker.dds`), the same mark on the map.
+    pub quest: Option<usize>,
+    /// The dotted way to a quest target (`textures\interface\worldmap\waypoint_path.dds`,
+    /// `waypoint_path_interior.dds`), and the local map's door icon.
+    pub path: Option<usize>,
+    pub path_interior: Option<usize>,
+    pub door: Option<usize>,
 }
 
 impl Art {
@@ -180,7 +200,12 @@ impl Art {
         let map_icon = std::array::from_fn(|k| load_map(format!("icon_{k}")));
         let map_icon_inv = std::array::from_fn(|k| load_map(format!("icon_{k}_inv")));
         let (cursor, node) = (load_map("cursor".into()), load_map("node".into()));
-        Art { background, scanlines, body, face, map_icon, map_icon_inv, cursor, node }
+        let (path, path_interior, door) = (load_map("path".into()), load_map("path_interior".into()), load_map("door".into()));
+        let quest = std::fs::read(dir.join("ui").join("hud").join("compass_quest.dds")).ok().and_then(|b| {
+            let gl = &r.gl;
+            r.textures.load_dds_smooth(gl, "hud_compass_quest.dds", &b)
+        });
+        Art { background, scanlines, body, face, map_icon, map_icon_inv, cursor, node, quest, path, path_interior, door }
     }
 }
 
@@ -502,6 +527,18 @@ pub struct PipBoy {
     /// Seconds the radio's trace has run (it moves while a station plays).
     wave: f32,
     pub map: Option<WorldMap>,
+    /// The active quest's targets on this map, in its terms (the caller's, while the
+    /// Pip-Boy is open): marked on the world and local maps.
+    pub quest_map: Vec<Vec3>,
+    /// Each target's way on this map, in its terms: the stops (the doors on the way
+    /// outdoors: the Metro stations) and last the target.
+    pub quest_ways: Vec<Vec<Vec3>>,
+    /// The local map drawn from above (the caller's), and in its place's coordinates: the
+    /// load doors there, the quest targets (or the doors towards them) and the player.
+    pub local_map: Option<LocalMap>,
+    pub local_doors: Vec<Vec3>,
+    pub local_quest: Vec<Vec3>,
+    pub local_player: Vec3,
     /// Where the local and the world map look once a finger moved them (none: the local
     /// map on the player, the world map all of it); and where each was drawn last.
     local_view: Option<MapView>,
@@ -530,7 +567,7 @@ impl PipBoy {
         }
         markers.sort_by(|a, b| a.name.cmp(&b.name));
         let found = vec![false; markers.len()];
-        PipBoy { open: false, tab: Tab::Stats, sub: [0, 0, 1], markers, family: MOJAVE, found, sel: 0, radio: Vec::new(), weapons: Vec::new(), quests: Vec::new(), inv: Vec::new(), perks: Vec::new(), notes: Vec::new(), general: GeneralPage::default(), general_reputations: true, card: None, active_quest: None, repair: None, msg: String::new(), limb: None, mods: None, moddable: false, status_page: StatusPage::default(), stat: None, wave: 0.0, map: None, local_view: None, world_view: None, drawn_view: [None; 2], art: Art::default(), hits: Vec::new() }
+        PipBoy { open: false, tab: Tab::Stats, sub: [0, 0, 1], markers, family: MOJAVE, found, sel: 0, radio: Vec::new(), weapons: Vec::new(), quests: Vec::new(), inv: Vec::new(), perks: Vec::new(), notes: Vec::new(), general: GeneralPage::default(), general_reputations: true, card: None, active_quest: None, repair: None, msg: String::new(), limb: None, mods: None, moddable: false, status_page: StatusPage::default(), stat: None, wave: 0.0, map: None, quest_map: Vec::new(), quest_ways: Vec::new(), local_map: None, local_doors: Vec::new(), local_quest: Vec::new(), local_player: Vec3::ZERO, local_view: None, world_view: None, drawn_view: [None; 2], art: Art::default(), hits: Vec::new() }
     }
 
     /// Marks the markers within [`DISCOVER`] of `pos` (horizontally) found; returns the
@@ -591,9 +628,12 @@ impl PipBoy {
         self.found.iter().filter(|f| **f).count()
     }
 
-    /// The found markers as rounded positions (for the saved game).
+    /// The found markers as rounded positions (for the saved game): every map's. Only the
+    /// map the player stood on was saved (`list` is the shown map's), so a save in Point
+    /// Lookout forgot every marker found in the Capital Wasteland and the Mojave (device
+    /// 2026-12-07).
     pub fn found_keys(&self) -> Vec<(i32, i32)> {
-        self.list().iter().map(|&i| (self.markers[i].pos.x.round() as i32, self.markers[i].pos.y.round() as i32)).collect()
+        (0..self.markers.len()).filter(|&i| self.found[i]).map(|i| (self.markers[i].pos.x.round() as i32, self.markers[i].pos.y.round() as i32)).collect()
     }
 
     /// Restores the markers found in this saved game.
@@ -1676,6 +1716,10 @@ impl PipBoy {
     /// DATA / World Map (the found markers, the picked one named; CROSS travels) or Local
     /// Map (the same picture around the player).
     fn map_page(&mut self, ui: &mut Ui, st: &Status, local: bool) {
+        if let (true, Some(l)) = (local, self.local_map) {
+            self.local_page(ui, st, l);
+            return;
+        }
         let Some(m) = self.map else {
             ui.text(3, 480.0, 360.0, BODY, AMBER, Align::Center, "No map");
             return;
@@ -1717,6 +1761,51 @@ impl PipBoy {
             }
             if !local {
                 self.hits.push(([p.0 - 22.0, p.1 - 22.0, 44.0, 44.0], Hit::Row(row)));
+            }
+        }
+        // The way to each target: the game's dotted path from the player through the stops
+        // on the way (the doors to go through outdoors: the Metro stations of the D.C.
+        // ruins), a bigger dot at each stop (`waypoint_path.dds`, `waypoint_node.dds`)
+        // [observed: the original's world map trail].
+        {
+            let node = 16.0;
+            for way in &self.quest_ways {
+                let mut from = to(pu, pv);
+                for (k, q) in way.iter().enumerate() {
+                    let (u, v) = m.uv(*q);
+                    let p = to(u, v);
+                    dotted(ui, from, p, self.art.path, &inside);
+                    if k + 1 < way.len() && inside(p) {
+                        match self.art.node {
+                            Some(t) => ui.image(t, p.0 - node * 0.5, p.1 - node * 0.5, node, node, [0.0, 0.0, 1.0, 1.0], AMBER),
+                            None => ui.rect(p.0 - 5.0, p.1 - 5.0, 10.0, 10.0, AMBER),
+                        }
+                    }
+                    from = p;
+                }
+            }
+        }
+        // The active quest's targets: the HUD compass's quest arrow, its tip on the spot, in
+        // full colour over the place icons; a drawn arrowhead without the picture.
+        for q in &self.quest_map {
+            let (u, v) = m.uv(*q);
+            let p = to(u, v);
+            if !inside(p) {
+                continue;
+            }
+            match self.art.quest {
+                Some(t) => {
+                    let (qw, qh) = (40.0 * K * 0.8, 50.0 * K * 0.8);
+                    ui.image(t, p.0 - qw * 0.5, p.1 - qh, qw, qh, [0.0, 0.0, 1.0, 1.0], AMBER);
+                }
+                None => {
+                    let (half, tall, rows) = (11.0, 20.0, 10);
+                    for k in 0..rows {
+                        let f = k as f32 / rows as f32;
+                        let hw = half * (1.0 - f);
+                        ui.rect(p.0 - hw, p.1 - tall + tall * f, hw * 2.0, tall / rows as f32 + 0.5, AMBER);
+                    }
+                }
             }
         }
         // The player's arrow: the part of `glow_cursor.dds` the menu's zoom shows (1.4 times
@@ -1767,6 +1856,90 @@ impl PipBoy {
         }
     }
 }
+
+impl PipBoy {
+    /// The local map drawn from above (`local_map`): the picture in the HUD's colour, the
+    /// load doors' icons, the dotted way from the player to each quest target and its arrow,
+    /// the player's arrow [design: the original's local map is the place seen from above
+    /// with its doors marked; NVForever pipboy.md §5.3].
+    fn local_page(&mut self, ui: &mut Ui, st: &Status, l: LocalMap) {
+        const K: f32 = 0.75;
+        let (x, y, w, h) = MAP_RECT;
+        // Pixels a unit: the picture's square fills the page's width; its height shows the
+        // middle part.
+        let ppu = w.max(h) / (2.0 * l.half);
+        let su = w / ppu / (2.0 * l.half);
+        let sv = h / ppu / (2.0 * l.half);
+        let (u0, v0) = (0.5 - su * 0.5, 0.5 - sv * 0.5);
+        ui.image(l.texture, x, y, w, h, [u0, v0, u0 + su, v0 + sv], [AMBER[0], AMBER[1], AMBER[2], 0.9]);
+        let to = |p: Vec3| (x + w * 0.5 + (p.x - l.centre.x) * ppu, y + h * 0.5 - (p.y - l.centre.y) * ppu);
+        let inside = |p: (f32, f32)| p.0 >= x && p.0 <= x + w && p.1 >= y && p.1 <= y + h;
+        let icon = 24.0 * K;
+        for d in &self.local_doors {
+            let p = to(*d);
+            if !inside(p) {
+                continue;
+            }
+            match self.art.door {
+                Some(t) => ui.image(t, p.0 - icon * 0.5, p.1 - icon * 0.5, icon, icon, [0.0, 0.0, 1.0, 1.0], AMBER),
+                None => square(ui, p.0 - 7.0, p.1 - 7.0, 14.0, false, AMBER),
+            }
+        }
+        let me = to(self.local_player);
+        // Outdoors the dotted way to each target; indoors none, the marker on the door to
+        // the next room on the way [observed: the original's local map].
+        if !l.interior {
+            for q in &self.local_quest {
+                dotted(ui, me, to(*q), self.art.path, &inside);
+            }
+        }
+        for q in &self.local_quest {
+            let p = to(*q);
+            if !inside(p) {
+                continue;
+            }
+            let (qw, qh) = (40.0 * K * 0.8, 50.0 * K * 0.8);
+            match self.art.quest {
+                Some(t) => ui.image(t, p.0 - qw * 0.5, p.1 - qh, qw, qh, [0.0, 0.0, 1.0, 1.0], AMBER),
+                None => ui.rect(p.0 - 6.0, p.1 - 16.0, 12.0, 16.0, AMBER),
+            }
+        }
+        if inside(me) {
+            let angle = std::f32::consts::FRAC_PI_2 - st.yaw + 24f32.to_radians();
+            match self.art.cursor {
+                Some(t) => ui.image_region_rotated_tinted(t, [me.0, me.1], [40.0 * K, 51.2 * K], angle, [0.0, 0.0, 40.0 / 1.4 / 32.0, 51.2 / 1.4 / 64.0], AMBER),
+                None => ui.rect(me.0 - 6.0, me.1 - 6.0, 12.0, 12.0, AMBER),
+            }
+        }
+    }
+}
+
+/// Dots from `a` to `b` (screen pixels), one every [`DOT_EVERY`], those on the page only:
+/// the picture `dot` (the game's waypoint path), else small squares.
+fn dotted(ui: &mut Ui, a: (f32, f32), b: (f32, f32), dot: Option<usize>, inside: &dyn Fn((f32, f32)) -> bool) {
+    let (dx, dy) = (b.0 - a.0, b.1 - a.1);
+    let len = (dx * dx + dy * dy).sqrt();
+    if len < DOT_EVERY {
+        return;
+    }
+    let n = (len / DOT_EVERY) as usize;
+    // Not on the player's arrow nor the target's.
+    for k in 1..n {
+        let t = k as f32 / n as f32;
+        let p = (a.0 + dx * t, a.1 + dy * t);
+        if !inside(p) {
+            continue;
+        }
+        match dot {
+            Some(d) => ui.image(d, p.0 - DOT_SIZE * 0.5, p.1 - DOT_SIZE * 0.5, DOT_SIZE, DOT_SIZE, [0.0, 0.0, 1.0, 1.0], AMBER),
+            None => ui.rect(p.0 - 2.0, p.1 - 2.0, 4.0, 4.0, AMBER),
+        }
+    }
+}
+
+/// The dotted way's spacing and dot size, in pixels of the page [design].
+const DOT_EVERY: f32 = 14.0;
+const DOT_SIZE: f32 = 10.0;
 
 /// The S.P.E.C.I.A.L. in their order.
 const SPECIAL: [&str; 7] = ["Strength", "Perception", "Endurance", "Charisma", "Intelligence", "Agility", "Luck"];
@@ -2081,6 +2254,19 @@ mod tests {
             assert!((u - ou).abs() < 1e-5 && (v - ov).abs() < 1e-5, "{u} {v}");
         }
         assert_eq!(WorldMap::corners("usable 2048 2048\ncells -35 35 25 -25\n"), Some(((-35, 35), (25, -25))));
+    }
+
+    #[test]
+    fn found_markers_of_every_map_survive_a_save() {
+        let mut p = pip();
+        p.discover(MOJAVE, Vec3::new(66000.0, -21900.0, 0.0));
+        let found = p.found_count();
+        // Standing on another map when the game is saved.
+        p.family = u32::MAX;
+        let keys = p.found_keys();
+        let mut q = pip();
+        q.set_found(&keys);
+        assert_eq!(q.found_count(), found);
     }
 
     #[test]

@@ -118,6 +118,9 @@ pub struct Water {
     noise: Vec<Option<usize>>,
     program: glow::Program,
     u: Uniforms,
+    /// The look each type is drawn with: itself, or another a script's RemapWaterType
+    /// turned it to ([`Water::remap_types`]).
+    shown: Vec<usize>,
 }
 
 /// Per-frame inputs from the sky.
@@ -134,6 +137,24 @@ impl Water {
     pub fn load(r: &mut Renderer, dir: &Path) -> Option<Result<Water, String>> {
         let text = std::fs::read_to_string(dir.join("water").join("water.txt")).ok()?;
         Some(Self::load_from(r, dir, &text))
+    }
+
+    /// The water of worldspace `world` other than the Mojave (`water/water_<world>.txt`,
+    /// `nvv-cook --world-water`: the Capital Wasteland's Potomac); None when not cooked.
+    pub fn load_world(r: &mut Renderer, dir: &Path, world: u32) -> Option<Result<Water, String>> {
+        let text = std::fs::read_to_string(dir.join("water").join(format!("water_{world:08X}.txt"))).ok()?;
+        Some(Self::load_from(r, dir, &text))
+    }
+
+    /// Gives the blocks' buffers back (the noise textures stay with the texture cache).
+    pub fn free(self, r: &mut Renderer) {
+        for b in self.blocks {
+            r.delete_part(b.part);
+        }
+        unsafe {
+            use glow::HasContext;
+            r.gl.delete_program(self.program);
+        }
     }
 
     fn load_from(r: &mut Renderer, dir: &Path, text: &str) -> Result<Water, String> {
@@ -179,7 +200,30 @@ impl Water {
         }
         let (program, u) = unsafe { build(r)? };
         let by_cell = data.cells.iter().map(|c| (c.grid, *c)).collect();
-        Ok(Water { data, by_cell, blocks, noise, program, u })
+        let shown = (0..data.types.len()).collect();
+        Ok(Water { data, by_cell, blocks, noise, program, u, shown })
+    }
+
+    /// The game's water type remaps (RemapWaterType: from, to, WATR FormIDs): each type
+    /// is drawn, and counts (its rads), as the one it was turned to when that was cooked.
+    /// Returns how many types changed.
+    pub fn remap_types(&mut self, remaps: &[(u32, u32)]) -> usize {
+        let index_of = |f: u32| self.data.forms.iter().find(|(_, x)| *x == f).map(|(i, _)| *i as usize);
+        let mut shown: Vec<usize> = (0..self.data.types.len()).collect();
+        for &(from, to) in remaps {
+            if let (Some(a), Some(b)) = (index_of(from), index_of(to)) {
+                if a < shown.len() && b < self.data.types.len() {
+                    shown[a] = b;
+                }
+            }
+        }
+        let changed = shown.iter().zip(&self.shown).filter(|(x, y)| x != y).count();
+        self.shown = shown;
+        changed
+    }
+
+    fn look_of(&self, look: u16) -> usize {
+        self.shown.get(look as usize).copied().unwrap_or(look as usize)
     }
 
     pub fn block_count(&self) -> usize {
@@ -193,12 +237,12 @@ impl Water {
     /// The editor ID of the water type at `x, y` (its WATR record), for its rads.
     pub fn type_name_at(&self, x: f32, y: f32) -> Option<&str> {
         let cell = self.cell_at(x, y)?;
-        self.data.types.get(cell.look as usize).map(|t| t.name.as_str())
+        self.data.types.get(self.look_of(cell.look)).map(|t| t.name.as_str())
     }
 
     pub fn look_under(&self, p: Vec3) -> Option<&WaterLook> {
         let cell = self.cell_at(p.x, p.y)?;
-        (p.z < cell.height).then(|| self.data.types.get(cell.look as usize)).flatten()
+        (p.z < cell.height).then(|| self.data.types.get(self.look_of(cell.look))).flatten()
     }
 
     fn cell_at(&self, x: f32, y: f32) -> Option<&WaterCell> {
@@ -234,14 +278,15 @@ impl Water {
             gl.depth_mask(false);
             let mut current_look = usize::MAX;
             for b in self.blocks.iter().filter(|b| visible(b)) {
-                if b.look != current_look {
-                    current_look = b.look;
-                    set_look(gl, u, &self.data.types[b.look], wl);
-                    let tex = self.noise[b.look].map_or(r.textures.white(), |i| r.textures.get(i));
+                let look = self.shown.get(b.look).copied().unwrap_or(b.look);
+                if look != current_look {
+                    current_look = look;
+                    set_look(gl, u, &self.data.types[look], wl);
+                    let tex = self.noise[look].map_or(r.textures.white(), |i| r.textures.get(i));
                     gl.bind_texture(glow::TEXTURE_2D, Some(tex));
                 }
                 gl.uniform_3_f32(u.origin.as_ref(), b.origin.x, b.origin.y, b.origin.z);
-                let scale = uv_scale(&self.data.types[b.look]);
+                let scale = uv_scale(&self.data.types[look]);
                 let frac = |v: f32| ((v as f64 * scale as f64).rem_euclid(1.0)) as f32;
                 gl.uniform_2_f32(u.uv_origin.as_ref(), frac(b.origin.x), frac(b.origin.y));
                 crate::bind_part(gl, &b.part);

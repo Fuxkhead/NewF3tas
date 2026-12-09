@@ -16,6 +16,7 @@
 //!   played when the game layer does not run)
 //! - `ref <n> <placed reference, hex>`: station n's reference, by which the Vita asks the
 //!   game for each next line as it plays (the news follows the story, 2026-12-02)
+//! - `world <n> <worldspace, hex>`: where station n stands (0 indoors): heard on that map only
 //! - `song <line, hex> <file> <seconds> <gain>`: every song a line can play (all lines with
 //!   a sound, not only those of the programme from a new game)
 
@@ -101,15 +102,16 @@ fn main() {
     // The Pip-Boy's stations that are placed in the Mojave or an interior (not in an add-on's
     // own worldspace).
     let ix = fnv_world::WorldIndex::build(&lo, &schema);
-    let mut stations: Vec<(FormId, FormId, String, String, [f32; 3], f32, f32)> = Vec::new();
+    let mut stations: Vec<(FormId, FormId, String, String, [f32; 3], f32, f32, u32)> = Vec::new();
     for (&r, p) in &refs.refs {
         let Some((_, rec)) = fnv_world::fields::winner(&lo, p.base.0) else { continue };
         if &rec.header.sig != b"TACT" || rec.header.flags & 0x0002_0000 == 0 || rec.header.flags & 0x1000_0000 != 0 || p.flags & 0x20 != 0 {
             continue;
         }
-        if p.cell.and_then(|c| ix.cells.get(&c.0)).is_some_and(|c| c.world.is_some_and(|w| w != 0x000D_A726)) {
-            continue;
-        }
+        // Every worldspace's: the Vita hears each only on its own map (`world` lines), so
+        // Galaxy News Radio, placed in the Capital Wasteland, is listed there (it was left
+        // out with every station outside the Mojave, 2026-12-09).
+        let world = p.cell.and_then(|c| ix.cells.get(&c.0)).and_then(|c| c.world).unwrap_or(0);
         let Some((_, rrec)) = fnv_world::fields::winner(&lo, r.0) else { continue };
         let Ok(rsubs) = rrec.subrecords() else { continue };
         let Ok(bsubs) = rec.subrecords() else { continue };
@@ -124,7 +126,7 @@ fn main() {
         if stations.iter().any(|s| s.1 == p.base) {
             continue;
         }
-        stations.push((r, p.base, edid, name, p.pos, radius, static_pct));
+        stations.push((r, p.base, edid, name, p.pos, radius, static_pct, world));
     }
     let dir = out_dir.join("radio");
     std::fs::create_dir_all(&dir).expect("radio folder");
@@ -132,7 +134,7 @@ fn main() {
     let mut copied: HashMap<String, Option<(String, f32)>> = HashMap::new();
     let mut bytes_total = 0u64;
     let mut cooked = 0;
-    for (r, base, edid, name, pos, radius, static_pct) in &stations {
+    for (r, base, edid, name, pos, radius, static_pct, world) in &stations {
         let mut lines = String::new();
         let (mut secs, mut n, mut songs, mut missing) = (0f32, 0, 0, 0);
         let mut last = None;
@@ -179,6 +181,7 @@ fn main() {
         }
         text += &format!("station {cooked} {edid} {:.0} {:.0} {:.0} {radius:.0} {static_pct:.0} {name}\n", pos[0], pos[1], pos[2]);
         text += &format!("ref {cooked} {:08X}\n", r.0);
+        text += &format!("world {cooked} {world:08X}\n");
         text += &lines;
         println!("{edid} ({name}): {} lines ({songs} songs), {:.0} min, {missing} without a file; range {}", lines.lines().count(), secs / 60.0, if *radius > 0.0 { format!("{radius:.0}") } else { "everywhere".into() });
         cooked += 1;

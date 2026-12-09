@@ -101,7 +101,7 @@ fn main() {
         let freed_bytes = b - LIVE.load(Ordering::Relaxed);
         let b = LIVE.load(Ordering::Relaxed);
         for u in units.iter_mut() {
-            u.program = Default::default();
+            u.forget_program();
         }
         let freed_prog = b - LIVE.load(Ordering::Relaxed);
         println!(

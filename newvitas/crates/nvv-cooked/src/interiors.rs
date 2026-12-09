@@ -173,6 +173,38 @@ impl InteriorData {
     pub fn interior(&self, cell: u32) -> Option<&Interior> {
         self.interiors.iter().find(|i| i.cell == cell)
     }
+
+    pub fn interior_mut(&mut self, cell: u32) -> Option<&mut Interior> {
+        self.interiors.iter_mut().find(|i| i.cell == cell)
+    }
+}
+
+/// Every image space's grade (`interiors/imagespaces.txt`, `imgs <id> <8 values>` a line):
+/// a script's SetCellImageSpace gives an interior another.
+pub const IMAGE_SPACES_FILE: &str = "imagespaces.txt";
+
+pub fn write_image_spaces(all: &[(u32, crate::sky::Grade)]) -> String {
+    let mut o = String::new();
+    for (id, g) in all {
+        o += &format!("imgs {id:08X} {} {} {} {} {} {} {} {}\n", g.saturation, g.contrast_avg_lum, g.contrast, g.brightness, g.tint[0], g.tint[1], g.tint[2], g.tint_amount);
+    }
+    o
+}
+
+pub fn read_image_spaces(text: &str) -> std::collections::HashMap<u32, crate::sky::Grade> {
+    let mut out = std::collections::HashMap::new();
+    for l in text.lines() {
+        let f: Vec<&str> = l.split_whitespace().collect();
+        if f.len() != 10 || f[0] != "imgs" {
+            continue;
+        }
+        let Ok(id) = u32::from_str_radix(f[1], 16) else { continue };
+        let v: Vec<f32> = f[2..].iter().filter_map(|x| x.parse().ok()).collect();
+        if v.len() == 8 {
+            out.insert(id, crate::sky::Grade { saturation: v[0], contrast_avg_lum: v[1], contrast: v[2], brightness: v[3], tint: [v[4], v[5], v[6]], tint_amount: v[7] });
+        }
+    }
+    out
 }
 
 /// File name of a cooked interior.

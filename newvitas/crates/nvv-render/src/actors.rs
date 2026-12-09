@@ -346,6 +346,13 @@ pub struct ActorSet {
     /// muzzle flash), while `attached_on`.
     pub attached: HashMap<usize, Vec<(String, Mat4)>>,
     pub attached_on: bool,
+    /// Models the game hangs on a skeleton's `AddOnNode<n>` nodes (`actors/addons.txt`: Mr.
+    /// Handy's thruster flame), by skeleton file: (bone name, `_` for spaces, model).
+    pub addons: HashMap<String, Vec<(String, String)>>,
+    /// Lines for the log about the add-ons (first drawn, or their node not found), taken
+    /// by the caller.
+    pub addon_log: Vec<String>,
+    addon_told: HashSet<(String, String)>,
     /// A texture drawn on an actor instead of its own (the Pip-Boy's glass shows the menu).
     pub texture_override: HashMap<usize, glow::Texture>,
     /// A clip laid over an actor's upper body and its time (the player aiming while walking).
@@ -405,6 +412,67 @@ pub struct ActorSet {
     clips_pending: std::collections::HashSet<String>,
     /// Longest main-thread upload in one frame since the last `take_upload_ms`.
     upload_ms_max: f32,
+}
+
+/// The cooked name of the human body skeleton (`meshes\characters\_male\skeleton.nif`, NVForever's
+/// `HUMAN_SKELETON`): the cooker names a skeleton by the FNV-1a hash of its path
+/// (`nvv_cook::hash_name`), `.nvb`. The weapons' body clips (`tp_aim`, `tp_attack`...) are
+/// cooked on it, by its bone numbers.
+pub fn human_skeleton() -> &'static str {
+    static NAME: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+    NAME.get_or_init(|| {
+        let mut h: u64 = 0xcbf2_9ce4_8422_2325;
+        for b in r"meshes\characters\_male\skeleton.nif".bytes() {
+            h ^= b as u64;
+            h = h.wrapping_mul(0x0100_0000_01b3);
+        }
+        format!("{h:016x}.nvb")
+    })
+}
+
+/// Marks a clip cooked on the human skeleton (a weapon's body clip, `tp_aim`, `tp_attack`):
+/// an actor on another skeleton plays it retargeted onto its own bones by name (`retarget`).
+pub const HUMAN_CLIP: &str = "human:";
+
+/// `clip`, marked as cooked on the human skeleton.
+pub fn human_clip(clip: &str) -> String {
+    format!("{HUMAN_CLIP}{clip}")
+}
+
+/// `clip` (cooked on skeleton `from`) moved onto skeleton `to`, bone by bone by name: each
+/// bone keeps `to`'s own rest pose and takes the clip's turn away from `from`'s rest
+/// (`to_rest * from_rest^-1 * clip`); its length is `to`'s (a human's offsets would stretch
+/// a super mutant's bones). Bones `to` lacks are left out. Before, the human weapon clips
+/// were played on a super mutant's or a swampfolk's skeleton by bone number, and the
+/// numbers named other bones: the body twisted (device log 2026-12-07).
+fn retarget(clip: &AnimRt, from: &SkelRt, to: &SkelRt) -> AnimRt {
+    let mut bones = Vec::new();
+    let mut map = Vec::new();
+    for (k, &b) in clip.bones.iter().enumerate() {
+        let (Some(name), Some(from_rest)) = (from.names.get(b), from.bind_local.get(b)) else { continue };
+        let Some(j) = to.names.iter().position(|n| n.eq_ignore_ascii_case(name)) else { continue };
+        if bones.contains(&j) {
+            continue;
+        }
+        let (_, from_rot, _) = from_rest.to_scale_rotation_translation();
+        let (to_scale, to_rot, to_t) = to.bind_local[j].to_scale_rotation_translation();
+        bones.push(j);
+        map.push((k, to_rot * from_rot.inverse(), to_t, to_scale.x));
+    }
+    let frames = clip
+        .frames
+        .iter()
+        .map(|f| {
+            map.iter()
+                .map(|&(k, turn, t, scale)| {
+                    let q = f.get(k).map_or(Quat::IDENTITY, |p| Quat::from_xyzw(p.q[1], p.q[2], p.q[3], p.q[0]).normalize());
+                    let r = (turn * q).normalize();
+                    Pose { t: t.to_array(), q: [r.w, r.x, r.y, r.z], s: scale }
+                })
+                .collect()
+        })
+        .collect();
+    AnimRt { fps: clip.fps, bones, frames }
 }
 
 impl ActorSet {
@@ -468,6 +536,7 @@ impl ActorSet {
                 Some((f.next()?.to_string(), f.next()?.to_string()))
             })
             .collect();
+        let addons = read_addons(dir);
         Some(Ok(ActorSet {
             dir: dir.to_path_buf(),
             placed,
@@ -486,6 +555,9 @@ impl ActorSet {
             adjust: HashMap::new(),
             attached: HashMap::new(),
             attached_on: false,
+            addons,
+            addon_log: Vec::new(),
+            addon_told: HashSet::new(),
             texture_override: HashMap::new(),
             overlay: HashMap::new(),
             overlay_whole: HashSet::new(),
@@ -539,6 +611,9 @@ impl ActorSet {
             adjust: HashMap::new(),
             attached: HashMap::new(),
             attached_on: false,
+            addons: HashMap::new(),
+            addon_log: Vec::new(),
+            addon_told: HashSet::new(),
             texture_override: HashMap::new(),
             overlay: HashMap::new(),
             overlay_whole: HashSet::new(),
@@ -624,6 +699,25 @@ impl ActorSet {
         let rag: Vec<(usize, Mat4)> = world.iter().enumerate().filter_map(|(b, w)| Some((b, Mat4::from(*w.as_ref()?)))).collect();
         self.ragdoll.insert(i, rag);
         true
+    }
+
+    /// Overlay clip `name` for an actor on skeleton `to_name` (`to`): a clip marked
+    /// `HUMAN_CLIP` retargeted onto it when it is not the human skeleton (kept as
+    /// `<clip>@<skeleton>` among the clips); any other as it is.
+    fn overlay_clip(&mut self, name: &str, to_name: &str, to: &SkelRt, spawn: &dyn Fn(Box<dyn FnOnce() + Send>)) -> Option<Rc<AnimRt>> {
+        let Some(clip) = name.strip_prefix(HUMAN_CLIP) else { return self.anim_async(name, spawn) };
+        if to_name == human_skeleton() {
+            return self.anim_async(clip, spawn);
+        }
+        let key = format!("{clip}@{to_name}");
+        if let Some(Some(a)) = self.anims.get(&key) {
+            return Some(a.clone());
+        }
+        let a = self.anim_async(clip, spawn)?;
+        let from = self.skeleton(human_skeleton())?;
+        let a = Rc::new(retarget(&a, &from, to));
+        self.anims.insert(key, Some(a.clone()));
+        Some(a)
     }
 
     fn skeleton(&mut self, name: &str) -> Option<Rc<SkelRt>> {
@@ -834,6 +928,9 @@ impl ActorSet {
                 continue;
             }
             keep_models.insert(p.model.clone());
+            for (_, m) in self.addons.get(&p.skeleton).into_iter().flatten() {
+                keep_models.insert(m.clone());
+            }
             if let Some(l) = self.layers.get(&i) {
                 for m in &l.models {
                     keep_models.insert(m.clone());
@@ -874,7 +971,15 @@ impl ActorSet {
                 keep_anims.insert(s.clone());
             }
             if let Some((c, _)) = self.overlay.get(&i) {
-                keep_anims.insert(c.clone());
+                match c.strip_prefix(HUMAN_CLIP) {
+                    Some(n) => {
+                        keep_anims.insert(n.to_string());
+                        keep_anims.insert(format!("{n}@{}", p.skeleton));
+                    }
+                    None => {
+                        keep_anims.insert(c.clone());
+                    }
+                }
             }
             if let Some((c, _, _)) = self.idle_layer.get(&i) {
                 keep_anims.insert(c.clone());
@@ -1259,7 +1364,7 @@ impl ActorSet {
                 continue;
             }
             let _ = seconds;
-            let over = self.overlay.get(&i).cloned().and_then(|(c, t)| Some((self.anim_async(&c, spawn)?, c, t)));
+            let over = self.overlay.get(&i).cloned().and_then(|(c, t)| Some((self.overlay_clip(&c, &p.skeleton, &sk, spawn)?, c, t)));
             let whole = self.overlay_whole.contains(&i);
             let mut local = pose_locals(&sk, anim.as_deref(), st.anim_t, over.as_ref().map(|(a, _, t)| (a.as_ref(), *t, whole)));
             let drawn_clip = if whole || p.form_id == crate::thirdperson::PLAYER_BODY_REF {
@@ -1384,6 +1489,32 @@ impl ActorSet {
                         }
                     }
                     self.stats.triangles += unsafe { draw_model(r, &self.programs, &hm, &ONE_BONE, viewproj, &hand, camera, light, None, None) };
+                }
+            }
+            // The skeleton's add-on models at their nodes (a robot's thruster flame; not on
+            // the dead).
+            if !st.dead {
+                if let Some(list) = self.addons.get(&p.skeleton).cloned() {
+                    for (bone, name) in list {
+                        // `#<n>`: the skeleton's node number n; else its name (an older file).
+                        let found = match bone.strip_prefix('#').and_then(|n| n.parse::<usize>().ok()) {
+                            Some(n) => (n < sk.names.len()).then_some(n),
+                            None => sk.names.iter().position(|n| n.replace(' ', "_") == bone),
+                        };
+                        let Some(b) = found else {
+                            if self.addon_told.insert((p.skeleton.clone(), bone.clone())) {
+                                self.addon_log.push(format!("Add-on: {} has no node {bone} in skeleton {} (model {name} not drawn)", p.name, p.skeleton));
+                            }
+                            continue;
+                        };
+                        if let (Some(am), Some(bw)) = (self.model(r, &name, spawn), world.get(b)) {
+                            if self.addon_told.insert((p.skeleton.clone(), bone.clone())) {
+                                self.addon_log.push(format!("Add-on: {} wears {name} at {bone} ({} batches)", p.name, am.batches.len()));
+                            }
+                            let at = world_m * Mat4::from(*bw);
+                            self.stats.triangles += unsafe { draw_model(r, &self.programs, &am, &ONE_BONE, viewproj, &at, camera, light, None, None) };
+                        }
+                    }
                 }
             }
             self.stats.drawn += 1;
@@ -2291,4 +2422,16 @@ mod tests {
         let local_reset = pose_locals(&sk, Some(&aim), 0.0, None);
         assert_eq!(Vec3::from(local_reset[1].translation), Vec3::new(1.0, 2.0, 3.0));
     }
+}
+
+/// `actors/addons.txt` (`nvv-actors --addons`): `<skeleton file> <bone> <model>` lines.
+fn read_addons(dir: &Path) -> HashMap<String, Vec<(String, String)>> {
+    let mut out: HashMap<String, Vec<(String, String)>> = HashMap::new();
+    for l in std::fs::read_to_string(dir.join(fmt::ACTOR_DIR).join("addons.txt")).unwrap_or_default().lines() {
+        let f: Vec<&str> = l.split_whitespace().collect();
+        if let [skel, bone, model] = f.as_slice() {
+            out.entry(skel.to_string()).or_default().push((bone.to_string(), model.to_string()));
+        }
+    }
+    out
 }

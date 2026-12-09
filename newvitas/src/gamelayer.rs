@@ -86,6 +86,10 @@ pub struct QuestView {
     pub completed: bool,
 }
 
+/// The wasteland the main menu's NEW picked for the new game: 0 not asked (`start.txt`
+/// says), 1 the Capital Wasteland (CG00), 2 the Mojave (VCG00).
+pub static START_CHOICE: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
+
 impl GameLayer {
     /// Starts reading `cooked/game.snap` on a thread of its own (it would hold a worker for
     /// 14 s).
@@ -94,6 +98,9 @@ impl GameLayer {
         let Ok(file) = std::fs::File::open(&path) else {
             return off("no cooked/game.snap".into());
         };
+        // The records the extender's getters read, paged out beside the snapshot
+        // (`nvv-gamesnap`): read from the card when a getter first asks.
+        let records = dir.join("records.bin");
         let (tx, rx) = channel();
         let spawned = std::thread::Builder::new().name("nv_gamelayer".into()).stack_size(1024 * 1024).spawn(move || {
             // On a core of its own: left where the kernel put it, it shared core 0 with the boot
@@ -102,7 +109,13 @@ impl GameLayer {
                 crate::cpu::pin_current_thread(1);
             }
             crate::info!("Game layer: reading on core {}", crate::cpu::current_core());
-            let r = fnv_snap::from_reader::<State>(file).map_err(|e| e.to_string());
+            let r = fnv_snap::from_reader::<State>(file).map_err(|e| e.to_string()).map(|mut s| {
+                s.2.record_fields.set_file(records);
+                // Scripts' programs were left out of the snapshot: each is decoded
+                // from its bytes when it first runs.
+                fnv_game::data::arm_lazy_programs(&s.2.table);
+                s
+            });
             let _ = tx.send(r);
         });
         match spawned {
@@ -161,7 +174,7 @@ impl GameLayer {
         let voices = std::sync::Arc::new(crate::gametalk::Voices::new(&state.2, std::path::Path::new(crate::config::cooked_dir())));
         let achievements = crate::gameachievements::Achievements::load();
         let mut markers = std::collections::HashMap::<u32, Vec<_>>::new();
-        for placed in state.1.refs.values().filter(|placed| placed.map_marker.is_some()) {
+        for placed in state.1.refs.values().filter(|placed| placed.map_marker().is_some()) {
             if let Some(world) = placed.cell.and_then(|cell| state.1.world_of(cell)) {
                 markers.entry(world.0).or_default().push((glam::Vec2::new(placed.pos[0], placed.pos[1]), placed.id));
             }
@@ -204,17 +217,43 @@ impl GameLayer {
                         // (`Game::start_chargen_quest`, VCG00 by the original's defaults):
                         // Doc Mitchell wakes the player, then the name, the Vigor Tester,
                         // the tag skills and the traits (`crate::gamechargen`).
-                        let ctx = fnv_game::game::RunCtx { self_ref: Some(fnv_sim::FormId::PLAYER_REF), action_ref: None, quest: None };
-                        if let Err(e) = g.run_source("player.moveto VCG01PlayerStartMarkerREF", ctx) {
-                            crate::warn!("Game layer: the opening's start marker: {e}");
+                        // Tale of Two Wastelands: which wasteland a new game starts in. TTW's
+                        // own start choice is not reached here (yet), so the profile says it:
+                        // a `start.txt` beside the profile's `cooked` folder holding
+                        // `capital` starts Fallout 3's opening (CG00, the birth in Vault 101,
+                        // TTW's character-generation quest [observed: TaleOfTwoWastelands.esm,
+                        // CG00 stage 60 opens TTW's gene projector]); anything else, or no
+                        // file, New Vegas's (VCG00, Doc Mitchell's house).
+                        let start_file = std::path::Path::new(crate::config::cooked_dir()).parent().map(|p| p.join("start.txt"));
+                        // The main menu's choice first (NEW asks on a TTW profile), else the file.
+                        let capital = match START_CHOICE.load(std::sync::atomic::Ordering::Relaxed) {
+                            1 => true,
+                            2 => false,
+                            _ => start_file.as_ref().and_then(|p| std::fs::read_to_string(p).ok()).is_some_and(|t| t.trim().eq_ignore_ascii_case("capital")),
+                        };
+                        let quest_of = |edid: &str| state.2.quests.iter().find(|(_, d)| d.edid.as_deref() == Some(edid)).map(|(id, _)| *id);
+                        let cg00 = if capital { quest_of("CG00") } else { None };
+                        if capital && cg00.is_none() {
+                            crate::warn!("Game layer: start.txt asks for the Capital Wasteland, but there is no CG00 quest (not a Tale of Two Wastelands profile?); New Vegas's opening instead");
                         }
-                        let vcg00 = state.2.quests.iter().find(|(_, d)| d.edid.as_deref() == Some("VCG00")).map(|(id, _)| *id);
-                        let started = vcg00.is_some_and(|q| g.start_chargen_quest(q));
+                        let (opening, started) = if let Some(q) = cg00 {
+                            ("CG00", g.start_chargen_quest(q))
+                        } else {
+                            let ctx = fnv_game::game::RunCtx { self_ref: Some(fnv_sim::FormId::PLAYER_REF), action_ref: None, quest: None };
+                            if let Err(e) = g.run_source("player.moveto VCG01PlayerStartMarkerREF", ctx) {
+                                crate::warn!("Game layer: the opening's start marker: {e}");
+                            }
+                            ("VCG00", quest_of("VCG00").is_some_and(|q| g.start_chargen_quest(q)))
+                        };
                         for _ in 0..10 {
                             g.tick();
                         }
                         let at = g.world.peek(fnv_sim::FormId::PLAYER_REF).map(|p| (p.cell, p.pos));
-                        crate::info!("Game layer: the opening (VCG00 started: {started}); the player at {at:?}");
+                        crate::info!("Game layer: the opening ({opening} started: {started}); the player at {at:?}");
+                        if let Some(q) = cg00 {
+                            let s = g.quest_state(q);
+                            crate::info!("Game layer: CG00 stage {:?}, running {}", s.stage(), s.running);
+                        }
                         let line = format!(
                             "Game layer: NVForever's new game running (in {:.0} ms); {} quests, {} running",
                             (crate::now_us() - t) as f32 / 1000.0,
@@ -252,6 +291,33 @@ impl GameLayer {
     }
 
     /// Match a cooked Pip-Boy marker to its placed reference, then run the discovery challenges.
+    /// Whether the map marker at `pos` in `world` is disabled by the game now (Megaton's,
+    /// once the bomb went off: the Power of the Atom's stage 60 disables it; fast travel
+    /// still took the player into the town standing whole, 2026-12-06).
+    pub fn marker_disabled(&self, world: u32, pos: glam::Vec3) -> bool {
+        let Self::Running(g, sync, _) = self else { return false };
+        let Some(markers) = sync.markers.get(&world) else { return false };
+        markers
+            .iter()
+            .map(|(at, id)| (at.distance_squared(pos.truncate()), *id))
+            .filter(|(distance, _)| *distance < 4.0)
+            .min_by(|a, b| a.0.total_cmp(&b.0))
+            .is_some_and(|(_, marker)| !g.present(marker))
+    }
+
+    /// Whether NVForever's game has the map marker at `pos` in `world` as found (its own
+    /// saved list: it kept every map's while New Vitas's save kept only one).
+    pub fn marker_found(&self, world: u32, pos: glam::Vec3) -> bool {
+        let Self::Running(g, sync, _) = self else { return false };
+        let Some(markers) = sync.markers.get(&world) else { return false };
+        markers
+            .iter()
+            .map(|(at, id)| (at.distance_squared(pos.truncate()), *id))
+            .filter(|(distance, _)| *distance < 4.0)
+            .min_by(|a, b| a.0.total_cmp(&b.0))
+            .is_some_and(|(_, marker)| g.player.found_markers.contains(&marker))
+    }
+
     pub fn discover_marker(&mut self, world: u32, pos: glam::Vec3) {
         let Self::Running(g, sync, _) = self else { return };
         let Some(markers) = sync.markers.get(&world) else { return };

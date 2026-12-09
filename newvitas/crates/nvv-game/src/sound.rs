@@ -35,6 +35,9 @@ pub struct GameSound {
     pub mixer: Shared,
     dir: PathBuf,
     cache: Arc<Mutex<HashMap<String, Option<Arc<Sound>>>>>,
+    /// The sounds decoded at boot (the player's: steps, the weapon): kept whatever the
+    /// cache's budget.
+    pinned: Arc<Mutex<std::collections::HashSet<String>>>,
     /// Runs decoding jobs on a worker; None decodes here (the PC examples).
     pub spawn: Option<fn(Box<dyn FnOnce() + Send>)>,
     creatures: HashMap<u32, HashMap<String, Kind>>,
@@ -83,7 +86,7 @@ impl GameSound {
                 scripted.insert(id, Kind { min, max, files: files.split(',').map(|s| format!("sound/{s}")).collect() });
             }
         }
-        GameSound { mixer, dir: dir.to_path_buf(), cache: Default::default(), spawn: None, creatures, footsteps, scripted, voice: Arc::new(Mutex::new(VoiceState::None)), generation: 0, rng: 0x1234_5678 }
+        GameSound { mixer, dir: dir.to_path_buf(), cache: Default::default(), pinned: Default::default(), spawn: None, creatures, footsteps, scripted, voice: Arc::new(Mutex::new(VoiceState::None)), generation: 0, rng: 0x1234_5678 }
     }
 
     /// Gives reference `new` the creature sounds cooked for `like` (a spawn template: the
@@ -126,6 +129,11 @@ impl GameSound {
         self.mixer().set_speed(speed);
     }
 
+    /// The world's sound effects faded to `fade` (FadeSFX), 0 to 1.
+    pub fn set_sfx_fade(&mut self, fade: f32) {
+        self.mixer().set_sfx_fade(fade);
+    }
+
     pub fn creature_count(&self) -> usize {
         self.creatures.len()
     }
@@ -154,6 +162,46 @@ impl GameSound {
         self.rng as usize % n.max(1)
     }
 
+    /// The decoded sounds held, at most this many bytes of samples. Every sound played was
+    /// kept decoded for good before: doors, steps, shots, creatures, a session's worth, and
+    /// the heap crept up to its end (Tale of Two Wastelands, 283 of 292 MiB in the Capital
+    /// Wasteland, 2026-12-06). One evicted is decoded again when next played.
+    const CACHE_BYTES: usize = 6 << 20;
+
+    /// Files longer than this (bytes on the card) are streamed, not decoded whole.
+    const STREAM_OVER: u64 = 384 << 10;
+
+    /// Drops decoded sounds no one plays now (the mixer holds the playing ones) and not
+    /// pinned, until the held samples are under three quarters of [`Self::CACHE_BYTES`].
+    fn trim(cache: &mut HashMap<String, Option<Arc<Sound>>>, pinned: &std::collections::HashSet<String>) {
+        let size = |s: &Arc<Sound>| s.data.len() * 2;
+        let mut total: usize = cache.values().flatten().map(size).sum();
+        if total <= Self::CACHE_BYTES {
+            return;
+        }
+        let goal = Self::CACHE_BYTES / 4 * 3;
+        let mut gone: Vec<String> = Vec::new();
+        for (k, v) in cache.iter() {
+            if total <= goal {
+                break;
+            }
+            if let Some(s) = v {
+                if Arc::strong_count(s) == 1 && !pinned.contains(k) {
+                    total -= size(s);
+                    gone.push(k.clone());
+                }
+            }
+        }
+        for k in gone {
+            cache.remove(&k);
+        }
+    }
+
+    /// Bytes of decoded samples the cache holds now (the memory log).
+    pub fn cache_bytes(&self) -> usize {
+        self.cache.lock().unwrap_or_else(|p| p.into_inner()).values().flatten().map(|s| s.data.len() * 2).sum()
+    }
+
     fn decode(dir: &Path, rel: &str) -> Option<Arc<Sound>> {
         let ext = rel.rsplit('.').next().unwrap_or("wav").to_string();
         std::fs::read(dir.join(rel)).ok().and_then(|b| nvv_audio::decode(b, &ext).ok()).map(Arc::new)
@@ -162,6 +210,7 @@ impl GameSound {
     /// Decodes `files` now (the sounds the player makes, at boot); how many decoded.
     pub fn preload(&mut self, files: &[String]) -> usize {
         let mut n = 0;
+        self.pinned.lock().unwrap_or_else(|p| p.into_inner()).extend(files.iter().cloned());
         for f in files {
             let s = Self::decode(&self.dir, f);
             n += s.is_some() as usize;
@@ -177,6 +226,7 @@ impl GameSound {
             self.preload(files);
             return;
         };
+        self.pinned.lock().unwrap_or_else(|p| p.into_inner()).extend(files.iter().cloned());
         for f in files {
             let mut cache = self.cache.lock().unwrap_or_else(|p| p.into_inner());
             if cache.contains_key(f) {
@@ -203,13 +253,27 @@ impl GameSound {
             Some(None) => {} // missing, or being decoded
             None => {
                 self.cache.lock().unwrap_or_else(|p| p.into_inner()).insert(rel.to_string(), None);
-                let (dir, rel, cache, mixer) = (self.dir.clone(), rel.to_string(), self.cache.clone(), self.mixer.clone());
+                let (dir, rel, cache, mixer, pinned) = (self.dir.clone(), rel.to_string(), self.cache.clone(), self.mixer.clone(), self.pinned.clone());
                 let job = move || {
+                    // A long one (a script's music sting: the vault exit's, 9 MiB decoded,
+                    // ran the heap out on 2026-12-06) is read as it plays, never held whole
+                    // or cached.
+                    let path = dir.join(&rel);
+                    if std::fs::metadata(&path).map_or(0, |m| m.len()) > Self::STREAM_OVER {
+                        let ext = rel.rsplit('.').next().unwrap_or("wav").to_string();
+                        if let Ok(prep) = nvv_audio::Mixer::prepare_stream_file(&path, &ext, 0.0) {
+                            mixer.lock().unwrap_or_else(|p| p.into_inner()).add_prepared(prep, gain, false, volume);
+                        }
+                        cache.lock().unwrap_or_else(|p| p.into_inner()).remove(&rel);
+                        return;
+                    }
                     let snd = Self::decode(&dir, &rel);
                     if let Some(x) = &snd {
                         mixer.lock().unwrap_or_else(|p| p.into_inner()).play_on(x.clone(), gain, pan, false, volume);
                     }
-                    cache.lock().unwrap_or_else(|p| p.into_inner()).insert(rel, snd);
+                    let mut c = cache.lock().unwrap_or_else(|p| p.into_inner());
+                    c.insert(rel, snd);
+                    Self::trim(&mut c, &pinned.lock().unwrap_or_else(|p| p.into_inner()));
                 };
                 match self.spawn {
                     Some(spawn) => spawn(Box::new(job)),
@@ -325,13 +389,17 @@ impl GameSound {
                 Some((_, off, len)) => read_slice(&path, off, len),
                 None => std::fs::read(&path).ok(),
             };
-            let sound = bytes.and_then(|b| nvv_audio::decode(b, "ogg").ok());
+            // Streamed, as music is: only the compressed line and a short window of samples
+            // in memory. Decoded whole, a radio line of half a minute and more asked for 2.5
+            // MiB in one block (its sample buffer doubling as it grew) with the heap at 270
+            // of 292 MiB, and the game stopped (Tale of Two Wastelands, Vault 101, 2026-12-06).
+            let stream = bytes.and_then(|b| nvv_audio::Mixer::prepare_stream(Arc::from(b), "ogg", 0.0).ok());
             let mut st = state.lock().unwrap_or_else(|p| p.into_inner());
             if *st != VoiceState::Decoding(gen) {
                 return; // another line by now
             }
-            *st = match sound {
-                Some(s) => VoiceState::Playing(mixer.lock().unwrap_or_else(|p| p.into_inner()).play_on(Arc::new(s), VOICE_GAIN, 0.0, false, Volume::Voice)),
+            *st = match stream {
+                Some(p) => VoiceState::Playing(mixer.lock().unwrap_or_else(|p| p.into_inner()).add_prepared(p, VOICE_GAIN, false, Volume::Voice)),
                 None => VoiceState::Failed,
             };
         }));

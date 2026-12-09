@@ -49,6 +49,11 @@ fn main() {
     let other_worlds = other_worlds || worlds_meta;
     // --dlc: with --worlds, the add-ons' worldspaces too (their cells not cooked yet).
     let dlc = args.iter().position(|a| a == "--dlc").map(|i| args.remove(i)).is_some();
+    // --world-lod / --world-water: with --worlds, the distant LOD and the water of those
+    // worldspaces too (only the Mojave's were cooked: Tale of Two Wastelands' Capital
+    // Wasteland had no distant land and no Potomac, 2026-12-06).
+    let world_lod = args.iter().position(|a| a == "--world-lod").map(|i| args.remove(i)).is_some();
+    let world_water = args.iter().position(|a| a == "--world-water").map(|i| args.remove(i)).is_some();
     // --toggled: cook again the exterior cells of every cooked worldspace that hold a
     // reference following an enable parent (now drawn as a loose object, out of the bake).
     let toggled = args.iter().position(|a| a == "--toggled").map(|i| args.remove(i)).is_some();
@@ -269,6 +274,28 @@ fn main() {
                 let scene = store.load_scene_cell(cell).expect("cell");
                 cooker.cook_cell(w, &scene).expect("cook cell");
                 cooker.cook_collision_cell(w, &scene).expect("cook collision");
+            }
+            if world_lod && !info.edid.is_empty() {
+                let name = info.edid.to_ascii_lowercase();
+                let mut squares = 0;
+                for y in (-64..64).step_by(4) {
+                    for x in (-64..64).step_by(4) {
+                        if cooker.cook_lod_square(w, &name, x, y).expect("cook LOD square") {
+                            squares += 1;
+                        }
+                    }
+                }
+                if squares > 0 {
+                    println!("world {w:08X} {}: distant LOD, {squares} squares", info.edid);
+                }
+            }
+            if world_water {
+                let st = cooker.cook_water_to(w, &format!("water_{w:08X}.txt")).expect("cook water");
+                if st.cells_written > 0 {
+                    println!("world {w:08X} {}: water, {} cells, {} types", info.edid, st.cells_written, st.types);
+                } else {
+                    let _ = std::fs::remove_file(out.join("water").join(format!("water_{w:08X}.txt")));
+                }
             }
             println!(
                 "world {w:08X} {} ({}): {} cells, {} batches, {:.1} MiB",

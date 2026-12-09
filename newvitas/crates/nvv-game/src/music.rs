@@ -258,8 +258,8 @@ impl Music {
         let (gain, looping) = (10f32.powf(-db.abs() / 20.0) * MUSIC_GAIN, db > 0.0);
         let (mixer, playing) = (self.mixer.clone(), self.script_playing.clone());
         spawn(Box::new(move || {
-            let Ok(bytes) = std::fs::read(&path) else { return };
-            let Ok(prep) = nvv_audio::Mixer::prepare_stream(bytes.into(), "mp3", 0.0) else { return };
+            // Read as it plays, not whole (`Mixer::prepare_stream_file`).
+            let Ok(prep) = nvv_audio::Mixer::prepare_stream_file(&path, "mp3", 0.0) else { return };
             let mid = mixer.lock().unwrap_or_else(|p| p.into_inner()).add_prepared(prep, gain, looping, nvv_audio::Volume::Music);
             *playing.lock().unwrap_or_else(|p| p.into_inner()) = Some(mid);
         }));
@@ -298,11 +298,10 @@ impl Music {
         let path = self.dir.join(&takes[k]);
         let mixer = self.mixer.clone();
         spawn(Box::new(move || {
-            let Ok(bytes) = std::fs::read(&path) else { return };
             let ext = if path.extension().is_some_and(|e| e == "ogg") { "ogg" } else { "wav" };
             // Opened here, started under the lock at once (the lock held while opening made
             // the audio thread late, observed 2026-11-28).
-            let Ok(prep) = nvv_audio::Mixer::prepare_stream(bytes.into(), ext, 0.0) else { return };
+            let Ok(prep) = nvv_audio::Mixer::prepare_stream_file(&path, ext, 0.0) else { return };
             mixer.lock().unwrap_or_else(|p| p.into_inner()).add_prepared(prep, STINGER_GAIN * MUSIC_GAIN, false, nvv_audio::Volume::Music);
         }));
     }
@@ -333,8 +332,7 @@ impl Music {
                 let id: Arc<Mutex<Option<u32>>> = Arc::new(Mutex::new(None));
                 let (slot, mixer) = (id.clone(), self.mixer.clone());
                 spawn(Box::new(move || {
-                    let Ok(bytes) = std::fs::read(&file) else { return };
-                    let prep = nvv_audio::Mixer::prepare_stream(bytes.into(), "mp3", 0.0).ok();
+                    let prep = nvv_audio::Mixer::prepare_stream_file(&file, "mp3", 0.0).ok();
                     let got = prep.map(|p| mixer.lock().unwrap_or_else(|e| e.into_inner()).add_prepared(p, 0.0, true, nvv_audio::Volume::Music));
                     *slot.lock().unwrap_or_else(|p| p.into_inner()) = got;
                 }));
@@ -499,8 +497,7 @@ impl Music {
         let ids: Arc<Mutex<Option<[Option<u32>; 3]>>> = Arc::new(Mutex::new(None));
         let (slot, mixer) = (ids.clone(), self.mixer.clone());
         spawn(Box::new(move || {
-            let bytes: Vec<Option<Arc<[u8]>>> = files.iter().map(|f| f.as_ref().and_then(|p| std::fs::read(p).ok()).map(Into::into)).collect();
-            let mut preps: Vec<Option<nvv_audio::Prepared>> = bytes.iter().map(|b| b.as_ref().and_then(|b| nvv_audio::Mixer::prepare_stream(b.clone(), "mp3", 0.0).ok())).collect();
+            let mut preps: Vec<Option<nvv_audio::Prepared>> = files.iter().map(|f| f.as_ref().and_then(|p| nvv_audio::Mixer::prepare_stream_file(p, "mp3", 0.0).ok())).collect();
             let mut m = mixer.lock().unwrap_or_else(|p| p.into_inner());
             let mut out = [None; 3];
             for k in 0..3 {

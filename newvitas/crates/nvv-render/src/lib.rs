@@ -564,6 +564,8 @@ pub struct RenderTarget {
     pub width: i32,
     pub height: i32,
     prev: (Option<glow::Framebuffer>, [i32; 4]),
+    /// A depth buffer, for drawing the world into it (the Pip-Boy's local map).
+    depth: Option<glow::Renderbuffer>,
 }
 
 impl RenderTarget {
@@ -585,8 +587,38 @@ impl RenderTarget {
             if status != glow::FRAMEBUFFER_COMPLETE {
                 return Err(format!("render target {width}x{height} incomplete ({status:#x})"));
             }
-            Ok(RenderTarget { fbo, texture, width, height, prev })
+            Ok(RenderTarget { fbo, texture, width, height, prev, depth: None })
         }
+    }
+
+    /// Draws into `texture` (`width` × `height`, already made: a pinned slot of the texture
+    /// cache), with a 16-bit depth buffer of its own, for drawing the world (the Pip-Boy's
+    /// local map, seen from above).
+    pub fn on_texture_with_depth(gl: &glow::Context, texture: glow::Texture, width: i32, height: i32) -> Result<RenderTarget, String> {
+        unsafe {
+            let prev = Self::current(gl);
+            let depth = gl.create_renderbuffer()?;
+            gl.bind_renderbuffer(glow::RENDERBUFFER, Some(depth));
+            gl.renderbuffer_storage(glow::RENDERBUFFER, glow::DEPTH_COMPONENT16, width, height);
+            gl.bind_renderbuffer(glow::RENDERBUFFER, None);
+            let fbo = gl.create_framebuffer()?;
+            gl.bind_framebuffer(glow::FRAMEBUFFER, Some(fbo));
+            gl.framebuffer_texture_2d(glow::FRAMEBUFFER, glow::COLOR_ATTACHMENT0, glow::TEXTURE_2D, Some(texture), 0);
+            gl.framebuffer_renderbuffer(glow::FRAMEBUFFER, glow::DEPTH_ATTACHMENT, glow::RENDERBUFFER, Some(depth));
+            let status = gl.check_framebuffer_status(glow::FRAMEBUFFER);
+            gl.bind_framebuffer(glow::FRAMEBUFFER, prev.0);
+            if status != glow::FRAMEBUFFER_COMPLETE {
+                gl.delete_framebuffer(fbo);
+                gl.delete_renderbuffer(depth);
+                return Err(format!("render target {width}x{height} with depth incomplete ({status:#x})"));
+            }
+            Ok(RenderTarget { fbo, texture, width, height, prev, depth: Some(depth) })
+        }
+    }
+
+    /// Whether it has a depth buffer.
+    pub fn has_depth(&self) -> bool {
+        self.depth.is_some()
     }
 
     unsafe fn current(gl: &glow::Context) -> (Option<glow::Framebuffer>, [i32; 4]) {

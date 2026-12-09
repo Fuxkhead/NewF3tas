@@ -23,7 +23,7 @@ gamesnap     nvv-gamesnap {logic} {esm} {out}/game.snap {plugins}
 world        nvv-cook     {data} {nif} {out} --all --lod --sky --water --places --ui --map --sounds {plugins}
 # The worldspaces the doors lead to (Freeside, The Strip...) and the add-ons' own.
 worlds       nvv-cook     {data} {nif} {out} --radius -1 --worlds --dlc {plugins}
-places       nvv-cook     {data} {nif} {out} --radius -1 --places --worlds-meta --dlc {plugins}
+places       nvv-cook     {data} {nif} {out} --radius -1 --places --worlds-meta --dlc --world-lod --world-water {plugins}
 # The interiors the doors of every cooked worldspace reach (after `worlds`: those of
 # Freeside, The Strip and the add-ons are reached from their own cells).
 interiors    nvv-cook     {data} {nif} {out} --radius -1 --interiors 5000 {plugins}
@@ -59,6 +59,8 @@ soun         nvv-actors   {data} {esm} {nif} {out} --soun {plugins}
 imads        nvv-actors   {data} {esm} {nif} {out} --imads {plugins}
 weatherfx    nvv-actors   {data} {esm} {nif} {out} --weatherfx {plugins}
 creator      nvv-actors   {data} {esm} {nif} {out} --creator {plugins}
+# The models hung on the skeletons' AddOnNode nodes (robots' thruster flames).
+addons       nvv-actors   {data} {esm} {nif} {out} --addons {plugins}
 
 # The cells baked again without what is now drawn on its own (objects a script enables or
 # moves in place).

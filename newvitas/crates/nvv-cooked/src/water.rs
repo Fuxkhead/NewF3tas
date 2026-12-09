@@ -39,6 +39,10 @@ pub struct WaterCell {
 pub struct WaterData {
     pub types: Vec<WaterLook>,
     pub cells: Vec<WaterCell>,
+    /// Each type's WATR FormID (load order), where known (`form <index> <id>` lines): a
+    /// script's RemapWaterType names them (Broken Steel's clean Potomac). The types no cell
+    /// uses are listed for it too.
+    pub forms: Vec<(u16, u32)>,
 }
 
 impl WaterData {
@@ -64,6 +68,9 @@ impl WaterData {
         }
         for c in &self.cells {
             o += &format!("cell {} {} {} {}\n", c.grid.0, c.grid.1, c.height, c.look);
+        }
+        for (i, f) in &self.forms {
+            o += &format!("form {i} {f:08X}\n");
         }
         o
     }
@@ -100,6 +107,11 @@ impl WaterData {
                     height: num(3)?,
                     look: num(4)? as u16,
                 }),
+                Some("form") => {
+                    let i = num(1)? as u16;
+                    let f = f.get(2).and_then(|v| u32::from_str_radix(v, 16).ok()).ok_or_else(|| bad(line))?;
+                    w.forms.push((i, f));
+                }
                 Some(_) => return Err(bad(line)),
                 None => {}
             }
@@ -134,6 +146,7 @@ mod tests {
                 wind_speed: [0.065, 0.033, 0.029],
             }],
             cells: vec![WaterCell { grid: (13, 9), height: 2600.0, look: 0 }, WaterCell { grid: (-2, 40), height: -2300.0, look: 0 }],
+            forms: vec![(0, 0x000E2C2A)],
         };
         assert_eq!(WaterData::read(&w.write()).unwrap(), w);
     }

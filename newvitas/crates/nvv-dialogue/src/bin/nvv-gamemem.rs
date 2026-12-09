@@ -119,8 +119,8 @@ fn main() {
         let bytes: usize = gd.units.iter().map(|c| c.unit.bytes.capacity()).sum();
         let vars: usize = gd.units.iter().map(|c| c.unit.variables.len()).sum();
         let refs_n: usize = gd.units.iter().map(|c| c.unit.refs.len()).sum();
-        let blocks: usize = gd.units.iter().map(|c| c.program.blocks.len()).sum();
-        let top: usize = gd.units.iter().map(|c| c.program.top.len()).sum();
+        let blocks: usize = gd.units.iter().map(|c| c.program().blocks.len()).sum();
+        let top: usize = gd.units.iter().map(|c| c.program().top.len()).sum();
         let with_bytes = gd.units.iter().filter(|c| !c.unit.bytes.is_empty()).count();
         println!(
             "  units: source text {:.1} MiB, bytecode {:.1} MiB ({with_bytes} with bytecode), {vars} variables, {refs_n} reference slots, {blocks} blocks, {top} top statements; Compiled {} bytes, Stmt {} bytes",

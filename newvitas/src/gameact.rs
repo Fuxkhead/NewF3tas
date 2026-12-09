@@ -11,6 +11,12 @@ use fnv_game::activate_choices::Picked;
 use fnv_game::game::menus;
 use fnv_sim::FormId;
 use glam::Vec3;
+
+/// Fallout 3's Megaton: the marker the detonator's script sets the nuke off at, and Mister
+/// Burke's spot on Tenpenny Tower's roof (Fallout3.esm, loaded fifth in Tale of Two
+/// Wastelands as 0A).
+const MEGATON_BLAST_MARKER: u32 = 0x0A01_E6FA;
+const MS11_BURKE_STAND: u32 = 0x0A01_E95D;
 use nvv_cooked::interiors::Place;
 
 /// A cell reset: which cell, how long it was left, the actors that came back, and how many
@@ -53,9 +59,133 @@ impl GameLayer {
 
     /// The race and sex changes scripts made since the last call: the actor, and whether the
     /// player's face is to become the race's first starting face (SexChange's reset).
+    /// Where Fallout 3's TriggerLODApocalypse struck, once it has (Power of the Atom, stage
+    /// 60: `FormChanges::lod_apocalypse`): Megaton's worldspace and its map marker's place.
+    pub fn lod_apocalypse_at(&self) -> Option<(u32, [f32; 3])> {
+        let GameLayer::Running(g, ..) = self else { return None };
+        if !g.forms.lod_apocalypse {
+            return None;
+        }
+        let marker = g.data.by_edid("MegatonMapMarkerREF").or_else(|| g.world.placed.by_edid("MegatonMapMarkerREF"))?;
+        let at = fnv_ai::goal::place_of_ref(g, marker)?;
+        match at.space {
+            fnv_nav::Space::World(w) => Some((w, at.pos)),
+            _ => None,
+        }
+    }
+
+    /// Megaton and the spot on Tenpenny Tower's roof where Mister Burke stands for the
+    /// detonation, in their worldspace: the far view New Vitas opens from that roof so the
+    /// bomb can be watched going off. Megaton is where the bomb's blast is set off (the
+    /// detonator's script: `0A01E6FA.PlaceAtMe` the nuke explosion), else its map marker;
+    /// the roof is `xMS11BurkeStandHere`. Editor IDs of placed references are in the
+    /// placed references' index, not the forms' (`MegatonMapMarkerREF` was looked up in
+    /// the forms' alone and never found: device log 2026-12-08, no view, no LOD apocalypse).
+    pub fn megaton_vista(&self) -> Option<(u32, [f32; 3], [f32; 3])> {
+        let GameLayer::Running(g, ..) = self else { return None };
+        let find = |edid: &str| g.data.by_edid(edid).or_else(|| g.world.placed.by_edid(edid));
+        let place = |r: FormId| fnv_ai::goal::place_of_ref(g, r).and_then(|p| match p.space {
+            fnv_nav::Space::World(w) => Some((w, p.pos)),
+            _ => None,
+        });
+        let megaton = place(FormId(MEGATON_BLAST_MARKER)).or_else(|| find("MegatonMapMarkerREF").and_then(place));
+        let roof = find("xMS11BurkeStandHere").and_then(place).or_else(|| place(FormId(MS11_BURKE_STAND)));
+        match (megaton, roof) {
+            (Some((w, m)), Some((w2, t))) if w == w2 => Some((w, m, t)),
+            _ => None,
+        }
+    }
+
+    /// The game's water type remaps (RemapWaterType: from, to).
+    pub fn water_remaps(&self) -> Vec<(u32, u32)> {
+        let GameLayer::Running(g, ..) = self else { return Vec::new() };
+        g.forms.water_remaps.iter().map(|(a, b)| (a.0, b.0)).collect()
+    }
+
+    /// The image space a script gave interior `cell` (SetCellImageSpace), if any.
+    pub fn cell_image_space(&self, cell: u32) -> Option<u32> {
+        let GameLayer::Running(g, ..) = self else { return None };
+        g.forms.cell_image_spaces.get(&FormId(cell)).map(|x| x.0)
+    }
+
+    /// Actor `r`'s race now (the game's: a script's MatchRace or AgeRace changes it).
+    pub fn actor_race(&self, r: u32) -> Option<u32> {
+        let GameLayer::Running(g, ..) = self else { return None };
+        g.actor_race(FormId(r)).map(|x| x.0)
+    }
+
     pub fn take_appearance_changes(&mut self) -> Vec<(u32, bool)> {
         let GameLayer::Running(g, ..) = self else { return Vec::new() };
         g.take_appearance_changes().into_iter().map(|c| (c.actor.0, c.reset)).collect()
+    }
+
+    /// The player's scale (SetScale on the player: Fallout 3's Vault 101 childhood), 1 when
+    /// none was set; kept between 0.2 and 2.
+    pub fn player_scale(&self) -> f32 {
+        let GameLayer::Running(g, ..) = self else { return 1.0 };
+        g.world.peek(fnv_sim::FormId(0x14)).and_then(|s| s.scale).filter(|s| s.is_finite() && *s > 0.0).unwrap_or(1.0).clamp(0.2, 2.0)
+    }
+
+    /// The player's race as drawn now: SetPCYoung's younger race (RACE YNAM) while young,
+    /// and whether female.
+    pub fn player_race_now(&self) -> Option<(u32, bool)> {
+        let GameLayer::Running(g, ..) = self else { return None };
+        let p = fnv_sim::FormId(0x14);
+        let race = g.actor_race(p)?;
+        // The younger race's height only at ten (Fallout 3's birthday party, CG02): SetPCYoung
+        // stays on through the G.O.A.T. at sixteen, where the player stands as tall as at
+        // nineteen (the owner, 2026-12-06), and the toddler's 0.4 (SetScale) is of a
+        // grown-up's height.
+        let ten = g.data.by_edid("CG02").is_some_and(|q| g.quest_state(q).running);
+        let race = if g.player.young && ten { g.data.race_younger.get(&race).copied().unwrap_or(race) } else { race };
+        Some((race.0, g.actor_female(p)))
+    }
+
+    /// NPC `actor` walks up to door `door` (one that opens in place): it opens the door when
+    /// the door is shut and not locked, and its OnActivate block lets it (`Game::npc_door`:
+    /// the block runs for it). Whether it opened it now.
+    pub fn npc_open_door(&mut self, actor: u32, door: u32) -> bool {
+        let GameLayer::Running(g, ..) = self else { return false };
+        let d = fnv_sim::FormId(door);
+        // A door for show (Inaccessible) leads nowhere: nobody opens it.
+        if g.world.placed.get(d).is_some_and(|p| p.flags & fnv_sim::refs::INACCESSIBLE != 0) {
+            return false;
+        }
+        // Shut, locked or not: a person walking through a locked door was let through it by
+        // the AI's paths (fnv_nav: a locked door without its key is closed to them), as the
+        // guards with their keys at Vault 101's entrance in the escape (2026-12-06). Only
+        // those walking at the door are asked (`World::npc_doors_frame`).
+        let shut = match g.world.peek(d) {
+            Some(s) => !s.open,
+            None => !g.world.default_open(d),
+        };
+        if !shut {
+            return false;
+        }
+        // People open doors; creatures do not (a radroach fleeing the player left Vault
+        // 101's room by a door it opened, 2026-12-06), nor one flagged "Can't Open Doors".
+        let a = fnv_sim::FormId(actor);
+        let person = fnv_game::functions::base_of(g, a).and_then(|b| g.data.sig(b)).is_some_and(|s| &s == b"NPC_");
+        if !person || g.cant_open_doors(a) {
+            return false;
+        }
+        use fnv_game::npc_doors::DoorAnswer;
+        let answer = g.npc_door(fnv_sim::FormId(actor), d);
+        g.npc_door_left(fnv_sim::FormId(actor), d);
+        if !matches!(answer, DoorAnswer::NoBlock | DoorAnswer::Let) {
+            return false;
+        }
+        g.set_ref_open(d, true).unwrap_or(false)
+    }
+
+    /// A door an NPC opened, shut again behind it (left alone when a script or the player
+    /// has locked it since).
+    pub fn npc_close_door(&mut self, door: u32) {
+        let GameLayer::Running(g, ..) = self else { return };
+        let d = fnv_sim::FormId(door);
+        if g.world.peek(d).is_some_and(|s| s.open) {
+            let _ = g.set_ref_open(d, false);
+        }
     }
 
     /// Whether the player looks young (SetPCYoung: the race's own hair, no beard).

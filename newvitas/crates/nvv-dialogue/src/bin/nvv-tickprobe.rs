@@ -34,6 +34,7 @@ fn main() {
     let t = Instant::now();
     let file = std::fs::File::open(std::path::Path::new(cooked).join("game.snap")).expect("game.snap");
     let state: &'static State = Box::leak(Box::new(fnv_snap::from_reader::<State>(file).expect("game.snap reads")));
+    fnv_game::data::arm_lazy_programs(&state.2.table);
     println!("game.snap read in {:.1} s", t.elapsed().as_secs_f32());
     let bytes = std::fs::read(std::path::Path::new(slot).join("nvf.json")).expect("nvf.json");
     let snap: fnv_game::game::GameSnapshot = serde_json::from_slice(&bytes).expect("nvf.json parses");

@@ -70,7 +70,14 @@ fn walk_around(state: &mut ActorState, way: Vec2, dt: f32, slot: usize, bodies: 
         to.unwrap_or(from)
     } else {
         let mut to = from + step.extend(0.0);
-        to.z = nav.and_then(|n| n.height_at(to + Vec3::Z * 40.0)).or_else(|| ground(to)).unwrap_or(from.z);
+        let probe = Vec3::Z * 40.0;
+        // On the navmesh, a step that leaves it is not taken: the floor it walks ends at
+        // the walls (a step off it went through them).
+        if nav.is_some_and(|n| n.tri_at(from + probe).is_some() && n.tri_at(to + probe).is_none()) {
+            to = from;
+        } else {
+            to.z = nav.and_then(|n| n.height_at(to + probe)).or_else(|| ground(to)).unwrap_or(from.z);
+        }
         to
     };
     state.pos = to;
@@ -220,6 +227,12 @@ pub struct Combat {
     pub pellets: Vec<Vec3>,
     /// The next shot's reach when shorter than a gun's (a melee strike), taken with it.
     pub shot_range: Option<f32>,
+    /// The blow this frame is a melee swing (a sweep, not a line): see `update`.
+    pub melee_swing: bool,
+    /// NVForever's game decides who turns on the player when hit (its grudge, its
+    /// confidence: a coward flees, StopCombat holds); New Vitas's own grudge is for a run
+    /// without it. Set by the world each frame.
+    pub game_decides: bool,
     /// The actors of the place within [`NEAR_RADIUS`] of the player, made again every
     /// [`NEAR_EVERY`] seconds or when the player moves on or changes place: the fight
     /// looks only at them (it went through all 5,364 placed actors every frame, 8 ms a
@@ -334,7 +347,7 @@ impl Combat {
     }
 
     pub fn new() -> Combat {
-        Combat { health: PLAYER_HEALTH, max_health: PLAYER_HEALTH, dead_for: None, target: None, hit_flash: 0.0, bitten: Vec::new(), kills: 0, engaged: 0, sneaking: false, danger: 0, detect: HashMap::new(), detect_live: false, chases: HashMap::new(), paths: (0, 0), arms: Arms::default(), natural_attacks: HashMap::new(), creature_catalogue: Catalogue::default(), creature_swings: HashMap::new(), peaceful: Default::default(), fleeing: HashMap::new(), fetch: HashMap::new(), rivals: HashMap::new(), aim: HashMap::new(), burst: HashMap::new(), delay_mult: HashMap::new(), since_shot: HashMap::new(), weapon_attacks: HashMap::new(), parts: HashMap::new(), queued_parts: Vec::new(), pellets: Vec::new(), shot_range: None, near: Vec::new(), bodies: Vec::new(), near_age: 0.0, near_key: None, rng: 0x2545_f491 }
+        Combat { health: PLAYER_HEALTH, max_health: PLAYER_HEALTH, dead_for: None, target: None, hit_flash: 0.0, bitten: Vec::new(), kills: 0, engaged: 0, sneaking: false, danger: 0, detect: HashMap::new(), detect_live: false, chases: HashMap::new(), paths: (0, 0), arms: Arms::default(), natural_attacks: HashMap::new(), creature_catalogue: Catalogue::default(), creature_swings: HashMap::new(), peaceful: Default::default(), fleeing: HashMap::new(), fetch: HashMap::new(), rivals: HashMap::new(), aim: HashMap::new(), burst: HashMap::new(), delay_mult: HashMap::new(), since_shot: HashMap::new(), weapon_attacks: HashMap::new(), parts: HashMap::new(), queued_parts: Vec::new(), pellets: Vec::new(), shot_range: None, melee_swing: false, game_decides: false, near: Vec::new(), bodies: Vec::new(), near_age: 0.0, near_key: None, rng: 0x2545_f491 }
     }
 
     pub fn committed_weapon(&self, actor: u32) -> Option<u32> {
@@ -404,7 +417,31 @@ impl Combat {
                         continue;
                     }
                 }
-                let Some(i) = live.map(|h| h.0) else {
+                // A melee swing sweeps: when its line meets no one, the nearest living actor
+                // in front within reach (60 degrees either side, a step above the floor to
+                // head height) takes the blow. The line alone asked the player to aim down
+                // exactly at a radroach on the floor, and a bat never landed (2026-12-06).
+                let live = live.map(|h| h.0).or_else(|| {
+                    if !self.melee_swing {
+                        return None;
+                    }
+                    let flat = d.truncate().normalize_or_zero();
+                    near.iter()
+                        .copied()
+                        .filter(|&i| actors.placed[i].place == place && !actors.states[i].dead)
+                        .filter_map(|i| {
+                            let p = actors.states[i].pos;
+                            let to = (p - eye).truncate();
+                            let r = actors.bounds(i).map_or(20.0, |(_, r)| r.min(80.0));
+                            let dist = (to.length() - r).max(0.0);
+                            let rise = p.z - eye.z;
+                            let ahead = flat == glam::Vec2::ZERO || to.length() < 1.0 || to.normalize().dot(flat) > 0.5;
+                            (dist <= range && ahead && rise > -200.0 && rise < 40.0).then_some((i, dist))
+                        })
+                        .min_by(|a, b| a.1.total_cmp(&b.1))
+                        .map(|x| x.0)
+                });
+                let Some(i) = live else {
                     ev.misses.push(d);
                     continue;
                 };
@@ -429,6 +466,7 @@ impl Combat {
             }
         }
         self.pellets.clear();
+        self.melee_swing = false;
         for (i, damage, part, ph) in hits {
             if !alive || actors.states[i].dead {
                 continue;
@@ -447,8 +485,13 @@ impl Combat {
                 } else {
                     // A shot actor turns on the player (NVForever's provocation "Grudge":
                     // "it was attacked"); without a gun it comes to fight up close.
-                    self.arms.hostile.entry(actors.placed[i].form_id).or_insert(None);
-                    self.peaceful.remove(&actors.placed[i].form_id);
+                    // With NVForever's game running it decides (`World::hit_reactions`): New
+                    // Vitas's grudge made Paul Hannon fight on after the game ended the
+                    // G.O.A.T. fight, and Ellen DeLoria fight where she runs (2026-12-06).
+                    if !self.game_decides {
+                        self.arms.hostile.entry(actors.placed[i].form_id).or_insert(None);
+                        self.peaceful.remove(&actors.placed[i].form_id);
+                    }
                 }
                 let label = if part.is_empty() { actors.placed[i].name.clone() } else { format!("{} ({part})", actors.placed[i].name) };
                 ev.hits.push((label, s.health.max(0.0), killed));
@@ -541,13 +584,33 @@ impl Combat {
                     c.repath -= dt;
                     if c.repath <= 0.0 {
                         c.repath = 0.6;
-                        c.way = nav.path(s.pos, goal).unwrap_or_default();
+                        // A spot it can reach: straight away from the player first, then
+                        // turned aside, nearer. The spot straight away was often behind a
+                        // wall (a small room), no way led there and the actor ran at it
+                        // through the wall (the radroach of Vault 101, 2026-12-06).
+                        c.way.clear();
+                        'pick: for dist in [400.0f32, 250.0, 150.0] {
+                            for turn in [0.0f32, 0.5, -0.5, 1.0, -1.0, 1.6, -1.6] {
+                                let (sn, cs) = turn.sin_cos();
+                                let d = glam::Vec2::new(away.x * cs - away.y * sn, away.x * sn + away.y * cs);
+                                let g = s.pos + Vec3::new(d.x, d.y, 0.0) * dist;
+                                if (g - feet).truncate().length() <= (s.pos - feet).truncate().length() {
+                                    continue;
+                                }
+                                if let Some(w) = nav.path(s.pos, g).filter(|w| !w.is_empty()) {
+                                    c.way = w;
+                                    break 'pick;
+                                }
+                            }
+                        }
                     }
                     while c.way.len() > 1 && c.way[0].truncate().distance(s.pos.truncate()) < REACHED {
                         c.way.remove(0);
                     }
-                    if let Some(w) = c.way.first() {
-                        target = *w;
+                    match c.way.first() {
+                        Some(w) => target = *w,
+                        // Nowhere to run to: it stays (cornered) rather than through a wall.
+                        None => target = s.pos,
                     }
                 }
                 let way = (target - s.pos).truncate();
@@ -770,7 +833,10 @@ impl Combat {
                     if elapsed >= attack.duration {
                         self.weapon_attacks.remove(&form);
                     }
+                    // The weapon's body clip, cooked on the human skeleton (retargeted onto any
+                    // other: a super mutant's, the swampfolk's).
                     let clip = if elapsed < 0.0 { &gun.aim_clip } else { &gun.attack_clip };
+                    let clip = clip.as_deref().map(nvv_render::actors::human_clip);
                     actors.full_attack(i, clip.as_deref().map(|file| (file, elapsed.clamp(0.0, attack.duration - 0.001))));
                     continue;
                 }
@@ -790,11 +856,13 @@ impl Combat {
             };
             // The gunman's arms: the weapon held out while it aims, its attack clip for a
             // moment after each shot, the run with the weapon (the base clip) while it runs.
+            // (The weapon's body clips are cooked on the human skeleton: marked so, they are
+            // retargeted onto any other.)
             if let (Some(g), true) = (&gun, in_sight) {
                 let since = self.since_shot.get(&i).copied().unwrap_or(f32::MAX);
                 let over = match (&g.attack_clip, &g.aim_clip) {
-                    (Some(a), _) if since < ATTACK_SHOWN => Some((a.clone(), since)),
-                    (_, Some(a)) => Some((a.clone(), s.anim_t)),
+                    (Some(a), _) if since < ATTACK_SHOWN => Some((nvv_render::actors::human_clip(a), since)),
+                    (_, Some(a)) => Some((nvv_render::actors::human_clip(a), s.anim_t)),
                     _ => None,
                 };
                 match over {

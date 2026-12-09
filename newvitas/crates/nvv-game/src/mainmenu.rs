@@ -142,6 +142,8 @@ pub enum Page {
     Mods,
     /// The original game's saves to import.
     Import,
+    /// Which wasteland a new game starts in (Tale of Two Wastelands).
+    StartWhere,
 }
 
 /// What the player took, given once the screen has faded out.
@@ -198,6 +200,9 @@ enum Hit {
     Delete,
     Profile(usize),
     Import(usize),
+    /// The start's choices: the Capital Wasteland, the Mojave.
+    Capital,
+    Mojave,
 }
 
 /// Rows of the load list shown at once.
@@ -240,11 +245,19 @@ pub struct MainMenu {
     import: Option<usize>,
     hits: Vec<([f32; 4], Hit)>,
     sounds: Vec<&'static str>,
+    /// The profile plays both wastelands (Tale of Two Wastelands): NEW asks which one the
+    /// game starts in [design: TTW's own start choice is not reached here].
+    pub two_starts: bool,
+    /// The wasteland picked for the new game (true: the Capital Wasteland, Fallout 3's
+    /// birth in Vault 101; false: the Mojave, Doc Mitchell's house); None when not asked.
+    pub start_capital: Option<bool>,
+    /// The start's choice under the keys (true: the Capital Wasteland).
+    capital_sel: bool,
 }
 
 impl MainMenu {
     pub fn new(saves: Vec<SaveInfo>) -> MainMenu {
-        let mut m = MainMenu { sel: 0, page: Page::Main, saves, save_sel: 0, save_first: 0, hold: 0.0, delete: None, yes: false, age: 0.0, leaving: None, given: false, status: None, has_credits: false, profiles: vec![ModProfile::default()], active_profile: 0, profile_sel: 0, imports: Vec::new(), import_sel: 0, importing: false, import: None, hits: Vec::new(), sounds: Vec::new() };
+        let mut m = MainMenu { sel: 0, page: Page::Main, saves, save_sel: 0, save_first: 0, hold: 0.0, delete: None, yes: false, age: 0.0, leaving: None, given: false, status: None, has_credits: false, profiles: vec![ModProfile::default()], active_profile: 0, profile_sel: 0, imports: Vec::new(), import_sel: 0, importing: false, import: None, hits: Vec::new(), sounds: Vec::new(), two_starts: false, start_capital: None, capital_sel: true };
         m.sel = if m.enabled(0) { 0 } else { m.step(0, 1) };
         m
     }
@@ -380,7 +393,7 @@ impl MainMenu {
                 self.yes = false;
                 self.sounds.push("menu_ok");
             }
-            Entry::New => self.leave(Choice::New),
+            Entry::New => self.new_game(),
             Entry::Load => {
                 self.page = Page::Load;
                 self.save_sel = 0;
@@ -405,6 +418,16 @@ impl MainMenu {
                 self.import_sel = self.import_sel.min(self.imports.len().saturating_sub(1));
                 self.sounds.push("menu_ok");
             }
+        }
+    }
+
+    /// A new game: the start's choice first when the profile has two wastelands.
+    fn new_game(&mut self) {
+        if self.two_starts {
+            self.page = Page::StartWhere;
+            self.sounds.push("menu_ok");
+        } else {
+            self.leave(Choice::New);
         }
     }
 
@@ -523,8 +546,34 @@ impl MainMenu {
                         self.page = Page::Load;
                         self.sounds.push("menu_ok");
                     }
-                    (None, false, Some(true)) => self.leave(Choice::New),
+                    (None, false, Some(true)) => self.new_game(),
                     _ => {}
+                }
+            }
+            Page::StartWhere => {
+                if input.up || input.down {
+                    self.capital_sel = !self.capital_sel;
+                    self.sounds.push("menu_focus");
+                }
+                let tap = match tapped {
+                    Some(Hit::Capital) => Some(true),
+                    Some(Hit::Mojave) => Some(false),
+                    _ => None,
+                };
+                if input.back || tapped == Some(Hit::Back) {
+                    self.back();
+                } else if input.ok {
+                    self.start_capital = Some(self.capital_sel);
+                    self.leave(Choice::New);
+                } else if let Some(c) = tap {
+                    // A tap on the other choice picks it; on the picked one takes it.
+                    if c == self.capital_sel {
+                        self.start_capital = Some(c);
+                        self.leave(Choice::New);
+                    } else {
+                        self.capital_sel = c;
+                        self.sounds.push("menu_focus");
+                    }
                 }
             }
             Page::Mods => {
@@ -698,6 +747,22 @@ impl MainMenu {
                 ui.text(FONT, x1 - TEXT_IN * k, y0 - 46.0 * k, k, amber(1.0), Align::Right, &warning);
                 ui.text(FONT, x1 - TEXT_IN * k, y0 + TEXT_DOWN * k, k, amber(1.0), Align::Right, &question);
                 for (j, (label, hit, on)) in [("YES", Hit::Yes, self.yes), ("NO", Hit::No, !self.yes)].into_iter().enumerate() {
+                    let y = y0 + (j + 1) as f32 * item;
+                    if on {
+                        highlight(ui, x0, y, CONFIRM_WIDTH * k - 5.0 * k, item);
+                    }
+                    ui.text(FONT, x1 - TEXT_IN * k, y + TEXT_DOWN * k, k, amber(1.0), Align::Right, label);
+                    self.hits.push(([x0, y, CONFIRM_WIDTH * k, item], hit));
+                }
+            }
+            Page::StartWhere => {
+                let x1 = left - 10.0 * k;
+                let x0 = x1 - CONFIRM_WIDTH * k;
+                let y0 = top + item;
+                ui.rect(x0 - 30.0 * k, y0 - 80.0 * k, CONFIRM_WIDTH * k + 30.0 * k, item * 3.0 + 110.0 * k, [0.0, 0.0, 0.0, 0.63 * a]);
+                ui.text(FONT, x1 - TEXT_IN * k, y0 - 46.0 * k, k, amber(1.0), Align::Right, "Tale of Two Wastelands");
+                ui.text(FONT, x1 - TEXT_IN * k, y0 + TEXT_DOWN * k, k, amber(1.0), Align::Right, "Where does your story start?");
+                for (j, (label, hit, on)) in [("CAPITAL WASTELAND", Hit::Capital, self.capital_sel), ("MOJAVE WASTELAND", Hit::Mojave, !self.capital_sel)].into_iter().enumerate() {
                     let y = y0 + (j + 1) as f32 * item;
                     if on {
                         highlight(ui, x0, y, CONFIRM_WIDTH * k - 5.0 * k, item);

@@ -7,7 +7,8 @@
 //! - without the placed references of set dressing (bases STAT, SCOL, TREE, GRAS, MSTT, LIGH,
 //!   ADDN, PWAT: drawn from the cooked cells), except those the logic can name: with an Editor
 //!   ID (scripts), persistent, an enable parent or a linked reference of another reference, a
-//!   teleport's destination.
+//!   teleport's destination, or with an enable parent of its own (the game switches it on and
+//!   off).
 //!
 //! Every record kept is copied byte for byte; the groups' sizes are worked out again; groups
 //! left empty are dropped. The game's files are only read.
@@ -185,7 +186,12 @@ fn keep_reference(pl: &Plugin, off: usize, flags: u32, fid: u32, size: usize, si
         // A radiation marker (XRAD, its rads a second): NVForever's radiation reads every one
         // (the 119 of FalloutNV.esm are references of the static RadiationMarker; 2026-12-02,
         // left out as set dressing, the Vita gave no rads anywhere).
-        if &s == b"EDID" || &s == b"XRAD" {
+        // An enable parent of its own (XESP): the game switches it on and off, and New
+        // Vitas asks the game whether it is on (its collision, `World::toggle_check`). Left
+        // out, the game did not know it and its collision was always off: Megaton's walls,
+        // enabled under a marker, could be walked through from the wasteland (device log
+        // 2026-12-07: 131 such pieces near Megaton, all off).
+        if &s == b"EDID" || &s == b"XRAD" || &s == b"XESP" {
             edid = true;
         } else if &s == b"NAME" && v.len() >= 4 {
             base = Some(pl.glob(u32_at(v, 0)));
@@ -238,6 +244,10 @@ mod tests {
         cell.extend(record(b"REFR", PERSISTENT, 0x202, &[(b"NAME", &rock.to_le_bytes())])); // stays
         cell.extend(record(b"LAND", 0, 0x203, &[(b"DATA", &[1, 2, 3])])); // goes
         cell.extend(record(b"REFR", 0, 0x204, &[(b"NAME", &rock.to_le_bytes()), (b"XRAD", &15.0f32.to_le_bytes())])); // a radiation marker: stays
+        // A wall under an enable parent (Megaton's): stays, so the game can say whether it is on.
+        let mut xesp = 0x201u32.to_le_bytes().to_vec();
+        xesp.extend_from_slice(&[0; 4]);
+        cell.extend(record(b"REFR", 0, 0x205, &[(b"NAME", &rock.to_le_bytes()), (b"XESP", &xesp)]));
         let mut file = record(b"TES4", 0, 0, &[(b"HEDR", &[0; 12])]);
         file.extend(group(0, &record(b"STAT", 0, rock, &[(b"EDID", b"Rock\0")])));
         file.extend(group(6, &cell));
@@ -247,7 +257,7 @@ mod tests {
         let written = std::fs::read(out.join("FalloutNV.esm")).unwrap();
         let mut refs = Vec::new();
         records(&written, 0, written.len(), &mut |_, sig, _, fid, _| refs.push((sig, fid)));
-        assert_eq!(refs, vec![(*b"TES4", 0), (*b"STAT", rock), (*b"REFR", 0x201), (*b"REFR", 0x202), (*b"REFR", 0x204)]);
+        assert_eq!(refs, vec![(*b"TES4", 0), (*b"STAT", rock), (*b"REFR", 0x201), (*b"REFR", 0x202), (*b"REFR", 0x204), (*b"REFR", 0x205)]);
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

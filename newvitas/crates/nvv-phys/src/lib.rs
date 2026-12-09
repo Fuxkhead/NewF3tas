@@ -25,6 +25,37 @@ impl Mesh {
     pub fn from_file(f: &CollisionFile) -> Mesh {
         let o = Vec3::from(f.origin);
         let tris: Vec<[Vec3; 3]> = f.triangles.iter().map(|t| t.map(|p| Vec3::from(p) + o)).collect();
+        Self::from_tris(tris, f.see_through)
+    }
+
+    /// A cooked collision file's bytes straight into a mesh: its triangles are made once,
+    /// not first as the file's and then again as the mesh's (a Capital Wasteland cell with
+    /// its canyon rocks holds 100,000 and more, 3.6 MiB a copy; the heap ran out beside
+    /// Vault 101 on 2026-12-06).
+    pub fn from_bytes(bytes: &[u8]) -> Option<Mesh> {
+        let raw = nvv_cooked::unpack(bytes).ok()?;
+        let v2 = raw.len() >= 24 && &raw[..4] == b"NVX2";
+        if !v2 && (raw.len() < 20 || &raw[..4] != b"NVX1") {
+            return None;
+        }
+        let f = |o: usize| f32::from_le_bytes([raw[o], raw[o + 1], raw[o + 2], raw[o + 3]]);
+        let u = |o: usize| u32::from_le_bytes([raw[o], raw[o + 1], raw[o + 2], raw[o + 3]]);
+        let o = Vec3::new(f(4), f(8), f(12));
+        let n = u(16) as usize;
+        let (see_through, start) = if v2 { (u(20), 24) } else { (0, 20) };
+        if raw.len() < start + n * 36 || see_through as usize > n {
+            return None;
+        }
+        let v = |at: usize| Vec3::new(f(at), f(at + 4), f(at + 8)) + o;
+        let tris: Vec<[Vec3; 3]> = (0..n).map(|i| {
+            let at = start + i * 36;
+            [v(at), v(at + 12), v(at + 24)]
+        }).collect();
+        drop(raw);
+        Some(Self::from_tris(tris, see_through))
+    }
+
+    fn from_tris(tris: Vec<[Vec3; 3]>, see_through: u32) -> Mesh {
         let mut buckets: HashMap<(i32, i32), Vec<u32>> = HashMap::new();
         for (i, t) in tris.iter().enumerate() {
             let lo = t[0].min(t[1]).min(t[2]);
@@ -40,7 +71,12 @@ impl Mesh {
                 }
             }
         }
-        let solid = tris.len().saturating_sub(f.see_through as usize) as u32;
+        // The buckets' lists at their size (each grew by doubling).
+        for b in buckets.values_mut() {
+            b.shrink_to_fit();
+        }
+        buckets.shrink_to_fit();
+        let solid = tris.len().saturating_sub(see_through as usize) as u32;
         Mesh { tris, solid, buckets }
     }
 
@@ -77,13 +113,18 @@ pub enum Space {
     Interior(u32),
 }
 
-type Load = ((i32, i32), Option<Mesh>);
+type Load = ((i32, i32), Option<Mesh>, Vec<(u32, bool, Arc<Mesh>)>);
 
 /// Collision meshes around the player.
 pub struct CollisionWorld {
     dir: PathBuf,
     space: Space,
     cells: HashMap<(i32, i32), Option<Arc<Mesh>>>,
+    /// The references the game may switch on and off, by cell: each its own mesh, which
+    /// blocks only while it is not in `off` (`nvv_cooked::collision::ToggledCollision`).
+    toggled: HashMap<(i32, i32), Vec<(u32, bool, Arc<Mesh>)>>,
+    /// Toggled references the game has disabled now (set by the caller).
+    pub off: HashSet<u32>,
     pending: HashSet<(i32, i32)>,
     tx: Sender<(u64, Load)>,
     rx: Receiver<(u64, Load)>,
@@ -96,7 +137,7 @@ pub struct CollisionWorld {
 impl CollisionWorld {
     pub fn new(dir: &Path, space: Space) -> CollisionWorld {
         let (tx, rx) = channel();
-        CollisionWorld { dir: dir.to_path_buf(), space, cells: HashMap::new(), pending: HashSet::new(), tx, rx, epoch: 0, scratch: Vec::new(), seen: HashSet::new() }
+        CollisionWorld { dir: dir.to_path_buf(), space, cells: HashMap::new(), toggled: HashMap::new(), off: HashSet::new(), pending: HashSet::new(), tx, rx, epoch: 0, scratch: Vec::new(), seen: HashSet::new() }
     }
 
     pub fn space(&self) -> Space {
@@ -108,6 +149,7 @@ impl CollisionWorld {
         if space != self.space {
             self.space = space;
             self.cells.clear();
+            self.toggled.clear();
             self.pending.clear();
             self.epoch += 1;
         }
@@ -128,15 +170,22 @@ impl CollisionWorld {
     /// Asks for the cells around `p` (3 × 3 outside, the interior inside) and takes in the
     /// ones read since; frees the far ones. `spawn` runs a job on a worker.
     pub fn update(&mut self, p: Vec3, spawn: &dyn Fn(Box<dyn FnOnce() + Send>)) {
-        while let Ok((epoch, (g, mesh))) = self.rx.try_recv() {
+        while let Ok((epoch, (g, mesh, toggled))) = self.rx.try_recv() {
             if epoch == self.epoch {
                 self.pending.remove(&g);
                 self.cells.insert(g, mesh.map(Arc::new));
+                if toggled.is_empty() {
+                    self.toggled.remove(&g);
+                } else {
+                    self.toggled.insert(g, toggled);
+                }
             }
         }
         let c = self.key(p);
         let reach = if matches!(self.space, Space::Exterior(_)) { 1 } else { 0 };
         self.cells.retain(|g, _| (g.0 - c.0).abs() <= reach + 1 && (g.1 - c.1).abs() <= reach + 1);
+        let cells = &self.cells;
+        self.toggled.retain(|g, _| cells.contains_key(g));
         for dy in -reach..=reach {
             for dx in -reach..=reach {
                 let g = (c.0 + dx, c.1 + dy);
@@ -150,11 +199,27 @@ impl CollisionWorld {
                 };
                 let (tx, epoch) = (self.tx.clone(), self.epoch);
                 spawn(Box::new(move || {
-                    let mesh = std::fs::read(&path).ok().and_then(|b| CollisionFile::from_bytes(&b).ok()).map(|f| Mesh::from_file(&f));
-                    let _ = tx.send((epoch, (g, mesh)));
+                    let mesh = std::fs::read(&path).ok().and_then(|b| Mesh::from_bytes(&b));
+                    let toggled = std::fs::read(nvv_cooked::collision::toggled_path(&path))
+                        .ok()
+                        .and_then(|b| nvv_cooked::collision::ToggledCollision::from_bytes(&b))
+                        .map(|t| {
+                            t.refs
+                                .into_iter()
+                                .map(|(r, off, tris)| (r, off, Arc::new(Mesh::from_tris(tris.into_iter().map(|t| t.map(Vec3::from)).collect(), 0))))
+                                .collect()
+                        })
+                        .unwrap_or_default();
+                    let _ = tx.send((epoch, (g, mesh, toggled)));
                 }));
             }
         }
+    }
+
+    /// The toggled references loaded, with whether each is placed disabled: the caller
+    /// keeps [`Self::off`] to the game's state of them.
+    pub fn toggled_refs(&self) -> Vec<(u32, bool)> {
+        self.toggled.values().flatten().map(|(r, d, _)| (*r, *d)).collect()
     }
 
     /// Triangles loaded, for the log.
@@ -257,10 +322,11 @@ impl CollisionWorld {
     /// The loaded collision triangles touching the box `lo`..`hi` (the ground a ragdoll
     /// falls on; the landscape is not among them).
     pub fn triangles_in(&mut self, lo: Vec3, hi: Vec3) -> Vec<[Vec3; 3]> {
-        let t = self.gather(lo, hi);
-        let out = t.clone();
-        self.scratch = t;
-        out
+        // Handed over whole (it was cloned and the original kept as the scratch: two
+        // copies of a box's triangles, the scratch held at its largest for good).
+        let mut t = self.gather(lo, hi);
+        t.shrink_to_fit();
+        t
     }
 
     fn gather(&mut self, lo: Vec3, hi: Vec3) -> Vec<[Vec3; 3]> {
@@ -270,8 +336,17 @@ impl CollisionWorld {
     fn gather_for(&mut self, lo: Vec3, hi: Vec3, sight: bool) -> Vec<[Vec3; 3]> {
         let mut out = std::mem::take(&mut self.scratch);
         out.clear();
+        // A scratch grown large by one big box is let go rather than kept (up to 1 MiB).
+        if out.capacity() > 30_000 {
+            out = Vec::new();
+        }
         for m in self.cells.values().flatten() {
             m.near(lo, hi, sight, &mut out, &mut self.seen);
+        }
+        for (r, _, m) in self.toggled.values().flatten() {
+            if !self.off.contains(r) {
+                m.near(lo, hi, sight, &mut out, &mut self.seen);
+            }
         }
         out
     }
@@ -367,6 +442,8 @@ pub struct Character {
     pub on_ground: bool,
     pub swimming: bool,
     step_lift: StepLift,
+    /// The player's scale (SetScale), for the eye's height; 1 for a grown-up.
+    pub scale: f32,
 }
 
 /// Water depths from NVForever's character controller. The separate wading threshold
@@ -568,11 +645,13 @@ fn walled_in(feet: Vec3, tris: &[[Vec3; 3]]) -> bool {
 
 impl Character {
     pub fn new(feet: Vec3) -> Character {
-        Character { pos: feet, vel: Vec3::ZERO, on_ground: false, swimming: false, step_lift: StepLift::default() }
+        Character { pos: feet, vel: Vec3::ZERO, on_ground: false, swimming: false, step_lift: StepLift::default(), scale: 1.0 }
     }
 
+    /// The eye: [`EYE`] above the feet at the player's scale (SetScale: Fallout 3's Vault
+    /// 101 makes the player 0.4 as a toddler; the view stood at a grown-up's height).
     pub fn eye(&self) -> Vec3 {
-        self.pos + Vec3::new(0.0, 0.0, EYE)
+        self.pos + Vec3::new(0.0, 0.0, EYE * self.scale)
     }
 
     pub fn draw_offset(&self) -> Vec3 {

@@ -48,8 +48,30 @@ struct Reader {
     channels: u16,
 }
 
+/// Where a stream's file is: its bytes in memory, or the file itself, read as it plays
+/// (music: a battle track read whole, and copied into the stream, asked for 3.7 MiB at once
+/// with the heap nearly full and the game stopped, 2026-12-06).
+#[derive(Clone)]
+enum Src {
+    Bytes(Arc<[u8]>),
+    File(std::path::PathBuf),
+}
+
+impl Src {
+    fn media(&self) -> Result<Box<dyn symphonia::core::io::MediaSource>, String> {
+        Ok(match self {
+            Src::Bytes(b) => Box::new(Cursor::new(ArcBytes(b.clone()))),
+            Src::File(p) => Box::new(std::fs::File::open(p).map_err(|e| format!("{}: {e}", p.display()))?),
+        })
+    }
+}
+
 fn open(bytes: Arc<[u8]>, ext: &str) -> Result<Reader, String> {
-    let mss = MediaSourceStream::new(Box::new(Cursor::new(ArcBytes(bytes))), Default::default());
+    open_src(&Src::Bytes(bytes), ext)
+}
+
+fn open_src(src: &Src, ext: &str) -> Result<Reader, String> {
+    let mss = MediaSourceStream::new(src.media()?, Default::default());
     let mut hint = Hint::new();
     hint.with_extension(ext);
     let probed = symphonia::default::get_probe().format(&hint, mss, &FormatOptions::default(), &MetadataOptions::default()).map_err(|e| e.to_string())?;
@@ -120,7 +142,7 @@ pub fn decode(bytes: Vec<u8>, ext: &str) -> Result<Sound, String> {
 
 /// A sound decoded as it plays (music): a window of decoded samples ahead of the play point.
 struct Stream {
-    bytes: Arc<[u8]>,
+    src: Src,
     ext: String,
     reader: Reader,
     buf: Vec<i16>,
@@ -148,7 +170,7 @@ impl Stream {
         if !looping {
             return false;
         }
-        match open(self.bytes.clone(), &self.ext) {
+        match open_src(&self.src, &self.ext) {
             Ok(r) if r.channels == self.reader.channels => {
                 self.reader = r;
                 true
@@ -247,11 +269,14 @@ pub struct Mixer {
     /// lower, as the original's slow motion (the death camera's time ×0.5); music and the
     /// radio keep theirs.
     speed: f32,
+    /// The world's sound effects (all but music, the radio and voices) faded to this, 0 to
+    /// 1, by a script (Fallout 3's FadeSFX), over the user's volumes.
+    sfx_fade: f32,
 }
 
 impl Default for Mixer {
     fn default() -> Self {
-        Self { playing: Vec::new(), next_id: 1, volumes: [1.0; Volume::ALL.len()], acc: Vec::new(), speed: 1.0 }
+        Self { playing: Vec::new(), next_id: 1, volumes: [1.0; Volume::ALL.len()], acc: Vec::new(), speed: 1.0, sfx_fade: 1.0 }
     }
 }
 
@@ -278,6 +303,11 @@ impl Mixer {
         self.speed = speed.clamp(0.1, 1.0);
     }
 
+    /// The world's sound effects at `fade` (0 silent, 1 as set): FadeSFX.
+    pub fn set_sfx_fade(&mut self, fade: f32) {
+        self.sfx_fade = fade.clamp(0.0, 1.0);
+    }
+
     pub fn set_volume(&mut self, volume: Volume, gain: f32) {
         self.volumes[volume as usize] = gain.clamp(0.0, 1.0);
     }
@@ -286,7 +316,8 @@ impl Mixer {
         let id = self.next_id;
         self.next_id = self.next_id.wrapping_add(1).max(1);
         let s = sides(gain, pan);
-        let volume_gain = self.volumes[Volume::Master as usize] * self.volumes[volume as usize];
+        let faded = if matches!(volume, Volume::Effects | Volume::Footsteps) { self.sfx_fade } else { 1.0 };
+        let volume_gain = self.volumes[Volume::Master as usize] * self.volumes[volume as usize] * faded;
         self.playing.push(Playing { id, volume, body, pos: 0.0, looping, target: s, current: s.map(|x| x * volume_gain) });
         id
     }
@@ -305,9 +336,19 @@ impl Mixer {
     /// a late buffer on each battle music start and radio tune). [`Mixer::add_prepared`]
     /// then starts it at once.
     pub fn prepare_stream(bytes: Arc<[u8]>, ext: &str, seconds: f32) -> Result<Prepared, String> {
-        let reader = open(bytes.clone(), ext)?;
+        Mixer::prepare_src(Src::Bytes(bytes), ext, seconds)
+    }
+
+    /// [`Mixer::prepare_stream`] for a file read as it plays: none of it held whole in
+    /// memory (music, the radio's songs).
+    pub fn prepare_stream_file(path: &std::path::Path, ext: &str, seconds: f32) -> Result<Prepared, String> {
+        Mixer::prepare_src(Src::File(path.to_path_buf()), ext, seconds)
+    }
+
+    fn prepare_src(src: Src, ext: &str, seconds: f32) -> Result<Prepared, String> {
+        let reader = open_src(&src, ext)?;
         let frames = (seconds.max(0.0) * reader.rate as f32) as usize;
-        let mut st = Stream { bytes, ext: ext.to_string(), reader, buf: Vec::new(), start: 0 };
+        let mut st = Stream { src, ext: ext.to_string(), reader, buf: Vec::new(), start: 0 };
         if frames > 0 && !st.skip(frames, false) {
             return Err("past the end".into());
         }
@@ -322,7 +363,7 @@ impl Mixer {
     /// Starts a sound decoded as it plays (music); `ext` as for [`decode`].
     pub fn play_stream(&mut self, bytes: Arc<[u8]>, ext: &str, gain: f32, looping: bool) -> Result<u32, String> {
         let reader = open(bytes.clone(), ext)?;
-        Ok(self.add(Body::Stream(Box::new(Stream { bytes, ext: ext.to_string(), reader, buf: Vec::new(), start: 0 })), gain, 0.0, looping, Volume::Effects))
+        Ok(self.add(Body::Stream(Box::new(Stream { src: Src::Bytes(bytes), ext: ext.to_string(), reader, buf: Vec::new(), start: 0 })), gain, 0.0, looping, Volume::Effects))
     }
 
     /// Starts a stream `seconds` into the file (tuning in to a radio station mid-song): the
@@ -330,7 +371,7 @@ impl Mixer {
     pub fn play_stream_from(&mut self, bytes: Arc<[u8]>, ext: &str, gain: f32, seconds: f32) -> Result<u32, String> {
         let reader = open(bytes.clone(), ext)?;
         let frames = (seconds.max(0.0) * reader.rate as f32) as usize;
-        let mut st = Stream { bytes, ext: ext.to_string(), reader, buf: Vec::new(), start: 0 };
+        let mut st = Stream { src: Src::Bytes(bytes), ext: ext.to_string(), reader, buf: Vec::new(), start: 0 };
         if frames > 0 && !st.skip(frames, false) {
             return Err("past the end".into());
         }
@@ -364,6 +405,7 @@ impl Mixer {
         let acc = &mut self.acc;
         let volumes = self.volumes;
         let speed = self.speed as f64;
+        let sfx_fade = self.sfx_fade;
         self.playing.retain_mut(|p| {
             let (rate, channels) = match &p.body {
                 Body::Clip(s) => (s.rate, s.channels as usize),
@@ -374,7 +416,8 @@ impl Mixer {
             // The source frames this call reads: from the play point to past the last.
             let need = (p.pos + step * frames as f64).ceil() as usize + 2;
             let clip = matches!(p.body, Body::Clip(_));
-            let volume = volumes[Volume::Master as usize] * volumes[p.volume as usize];
+            let faded = if matches!(p.volume, Volume::Effects | Volume::Footsteps) { sfx_fade } else { 1.0 };
+            let volume = volumes[Volume::Master as usize] * volumes[p.volume as usize] * faded;
             let (g0, g1) = (p.current, p.target.map(|x| x * volume));
             // A silent stream keeps its place without being decoded.
             if let (Body::Stream(s), true) = (&mut p.body, g0 == [0.0; 2] && g1 == [0.0; 2]) {

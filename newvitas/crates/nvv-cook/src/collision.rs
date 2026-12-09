@@ -187,11 +187,30 @@ impl<'a> Cooker<'a> {
 
     /// Collision of placed references, relative to `origin`: the solid triangles first, then
     /// the see-through ones.
-    fn collision_of(&mut self, placements: &[Placement], origin: [f32; 3]) -> CollisionFile {
+    fn collision_of(&mut self, placements: &[Placement], origin: [f32; 3]) -> (CollisionFile, nvv_cooked::collision::ToggledCollision) {
         let mut out = Vec::new();
         let mut clear = Vec::new();
+        let mut toggled = Vec::new();
         for p in placements {
-            if p.initially_disabled() || p.primitive || self.is_toggled(p) || self.animated.contains(&p.form_id) {
+            if p.primitive || self.animated.contains(&p.form_id) {
+                continue;
+            }
+            // The game may switch it on or off: its own triangles, apart (Megaton's walls
+            // let the player through, 2026-12-07: they were in no collision at all).
+            if self.is_toggled(p) {
+                let Some(path) = self.store.model_of(p.base).ok().flatten() else { continue };
+                if path.ends_with(".spt") || crate::is_marker_model(&path) {
+                    continue;
+                }
+                let Some(tris) = self.model_collision(&path) else { continue };
+                let xf = Xform::of(p);
+                let all: Vec<[[f32; 3]; 3]> = tris.solid.iter().map(|t| t.map(|v| xf.point(v))).collect();
+                if !all.is_empty() {
+                    toggled.push((p.form_id, p.initially_disabled(), all));
+                }
+                continue;
+            }
+            if p.initially_disabled() {
                 continue;
             }
             let Some(path) = self.store.model_of(p.base).ok().flatten() else { continue };
@@ -205,7 +224,21 @@ impl<'a> Cooker<'a> {
         }
         let see_through = clear.len() as u32;
         out.extend(clear);
-        CollisionFile { origin, triangles: out, see_through }
+        (CollisionFile { origin, triangles: out, see_through }, nvv_cooked::collision::ToggledCollision { refs: toggled })
+    }
+
+    /// Writes (or removes, when there are none) the toggled references' collision beside
+    /// the collision file at `path`.
+    fn write_toggled(&mut self, path: &std::path::Path, toggled: &nvv_cooked::collision::ToggledCollision) -> std::io::Result<()> {
+        let t = nvv_cooked::collision::toggled_path(path);
+        if toggled.refs.is_empty() {
+            let _ = std::fs::remove_file(&t);
+            return Ok(());
+        }
+        if let Some(parent) = t.parent() {
+            std::fs::create_dir_all(parent)?;
+        }
+        std::fs::write(t, toggled.to_packed())
     }
 
     /// Writes a cell's collision file (persistent references included).
@@ -214,11 +247,13 @@ impl<'a> Cooker<'a> {
         let origin = [grid.0 as f32 * 4096.0 + 2048.0, grid.1 as f32 * 4096.0 + 2048.0, 0.0];
         let mut placements = scene.placements.clone();
         placements.extend(self.persistent_at(world, grid)?.iter().copied());
-        let file = self.collision_of(&placements, origin);
+        let (file, toggled) = self.collision_of(&placements, origin);
+        let path = nvv_cooked::collision::cell_path(&self.out, world, grid);
+        self.write_toggled(&path, &toggled)?;
         if file.triangles.is_empty() {
             return Ok(());
         }
-        self.write_collision(&nvv_cooked::collision::cell_path(&self.out, world, grid), file)
+        self.write_collision(&path, file)
     }
 
     /// Writes an interior's collision file.
@@ -226,11 +261,13 @@ impl<'a> Cooker<'a> {
         let Some(c) = self.store.cell(cell) else { return Ok(()) };
         let scene = self.store.load_scene_cell(c)?;
         let origin = scene.placements.first().map_or([0.0; 3], |p| p.pos.map(|v| v.round()));
-        let file = self.collision_of(&scene.placements, origin);
+        let (file, toggled) = self.collision_of(&scene.placements, origin);
+        let path = nvv_cooked::collision::interior_path(&self.out, cell);
+        self.write_toggled(&path, &toggled)?;
         if file.triangles.is_empty() {
             return Ok(());
         }
-        self.write_collision(&nvv_cooked::collision::interior_path(&self.out, cell), file)
+        self.write_collision(&path, file)
     }
 
     fn write_collision(&mut self, path: &std::path::Path, file: CollisionFile) -> std::io::Result<()> {

@@ -20,6 +20,7 @@ fn main() {
     nvv_cooked::text::from_cooked(cooked);
     let file = std::fs::File::open(cooked.join("game.snap")).expect("game.snap");
     let state: &'static State = Box::leak(Box::new(fnv_snap::from_reader::<State>(file).expect("game.snap reads")));
+    fnv_game::data::arm_lazy_programs(&state.2.table);
     let cfg = fnv_game::GameConfig { frame_seconds: 1.0 / 30.0, package_interval: Some(10.0), quest_scripts_per_frame: Some(16), ..Default::default() };
     // `-`: a new game, as the Vita starts one (src/gamelayer.rs).
     let mut g = if slot == "-" {

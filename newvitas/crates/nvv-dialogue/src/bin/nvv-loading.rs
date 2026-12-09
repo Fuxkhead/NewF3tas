@@ -564,6 +564,10 @@ fn main() {
     }
     wanted.push(("textures\\interface\\icons\\misc\\glow_cursor.dds".into(), "cursor.dds".into()));
     wanted.push(("textures\\interface\\worldmap\\waypoint_node.dds".into(), "node.dds".into()));
+    // The dotted way to a quest target (outdoors, indoors) and the local map's door.
+    wanted.push(("textures\\interface\\worldmap\\waypoint_path.dds".into(), "path.dds".into()));
+    wanted.push(("textures\\interface\\worldmap\\waypoint_path_interior.dds".into(), "path_interior.dds".into()));
+    wanted.push(("textures\\interface\\icons\\world map\\icon_map_door.dds".into(), "door.dds".into()));
     for (src, name) in &wanted {
         match vfs.read(src) {
             Some(Ok(bytes)) => {

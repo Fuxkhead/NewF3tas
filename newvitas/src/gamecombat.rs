@@ -891,6 +891,7 @@ impl GameLayer {
         hits: &[(u32, u32, [f32; 3])],
         fleeing: &std::collections::HashMap<u32, bool>,
         log: &mut Vec<String>,
+        calmed: &mut Vec<u32>,
     ) -> Vec<(u32, bool)> {
         let GameLayer::Running(g, ..) = self else { return Vec::new() };
         let player = FormId::PLAYER_REF;
@@ -933,6 +934,11 @@ impl GameLayer {
         g.end_detection_round();
         t = detect_us(8, t);
         for c in g.awareness.take_changes() {
+            // A fight the game ended (StopCombat, StopCombatAlarmOnActor: the G.O.A.T.'s
+            // fistfight with Butch, 2026-12-06): New Vitas's fight lets it go too.
+            if c.from.in_combat() && c.to == fnv_game::awareness::State::Normal {
+                calmed.push(c.actor.0);
+            }
             if c.about == Some(player) || c.to == fnv_game::awareness::State::Combat {
                 log.push(format!("Awareness: {} {} -> {}{}", g.data.name(c.actor), c.from.name(), c.to.name(), c.about.map(|a| format!(" about {}", g.data.name(a))).unwrap_or_default()));
             }
@@ -959,8 +965,62 @@ impl GameLayer {
             }
             out.push((p.id, flees));
         }
+        // One the player hit that the game did not set fighting runs from the player (a
+        // coward: Ellen DeLoria, 2026-12-06); New Vitas's own grudge made it fight before.
+        for &(v, by, _) in hits {
+            let id = FormId(v);
+            if by != player.0 || g.is_dead(id) || out.iter().any(|o| o.0 == v) || fleeing.contains_key(&v) {
+                continue;
+            }
+            if g.awareness.state(id).in_combat() || g.is_out_cold(id) {
+                continue;
+            }
+            if let Some(at) = player_at {
+                g.start_flight(id, player, at);
+            }
+            out.push((v, true));
+        }
         detect_us(9, t);
         out
+    }
+
+    /// Whether actor `a`, not fighting yet, would attack actor `b` on sight (its aggression
+    /// and their factions: `Game::would_attack`).
+    pub fn npc_would_fight(&mut self, a: u32, b: u32) -> bool {
+        let GameLayer::Running(g, ..) = self else { return false };
+        let (a, b) = (FormId(a), FormId(b));
+        if g.is_dead(a) || g.is_dead(b) || g.ai_off(a) || g.awareness.state(a).in_combat() {
+            return false;
+        }
+        g.would_attack(a, b)
+    }
+
+    /// Actor `victim` was struck by actor `by`: the game's grudge, and a fight back when it
+    /// would (Andy turning his flamer on the escape's radroaches, 2026-12-06). Whether it
+    /// took up the fight now.
+    pub fn npc_struck(&mut self, victim: u32, by: u32) -> bool {
+        let GameLayer::Running(g, ..) = self else { return false };
+        let (v, b) = (FormId(victim), FormId(by));
+        if g.is_dead(v) || g.is_dead(b) || g.awareness.state(v).in_combat() {
+            return false;
+        }
+        g.attacked_by(v, b);
+        if g.would_attack(v, b) {
+            g.start_combat(v, b);
+            return true;
+        }
+        false
+    }
+
+    /// Actor `a` saw `b`, an enemy it attacks on sight: it fights it (`StartCombat`).
+    pub fn npc_start_fight(&mut self, a: u32, b: u32) -> bool {
+        let GameLayer::Running(g, ..) = self else { return false };
+        let (a, b) = (FormId(a), FormId(b));
+        if g.awareness.state(a).in_combat() {
+            return false;
+        }
+        g.start_combat(a, b);
+        true
     }
 
     /// Whether actor `r` is out cold (knocked out, or SetUnconscious), and whether it is

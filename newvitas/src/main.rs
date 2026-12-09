@@ -41,12 +41,14 @@ mod rain;
 mod gamelips;
 mod gameloot;
 mod gamecombat;
+mod gameuseweapon;
 mod gamechargen;
 mod imods;
 mod input;
 mod intro;
 mod ime;
 mod gfx;
+mod halfdds;
 mod jobs;
 #[macro_use]
 mod log;
@@ -306,6 +308,9 @@ fn main() {
         }
         if frame % config::MEM_REPORT_EVERY_FRAMES == 0 {
             mem::report("loop", arena_size, gfx.ram_pool, gfx.vram_pool);
+            if let Some(w) = world.as_ref() {
+                w.log_memory_parts();
+            }
         }
         frame = frame.wrapping_add(1);
     }

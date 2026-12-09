@@ -94,6 +94,14 @@ impl GameLayer {
         crate::gamecrime::activate(g, FormId(r)).map(|v| v.to_string())
     }
 
+    /// Whether placed door `r` is flagged Inaccessible (record flag 0x100 [documented: GECK
+    /// wiki GetFormFlag]): a door for show that leads nowhere (Vault 101's), which the
+    /// original will not open, saying "Inaccessible".
+    pub fn inaccessible(&self, r: u32) -> bool {
+        let GameLayer::Running(g, ..) = self else { return false };
+        g.world.placed.get(FormId(r)).is_some_and(|p| p.flags & fnv_sim::refs::INACCESSIBLE != 0 && g.data.sig(p.base) == Some(*b"DOOR"))
+    }
+
     /// A disabled trigger reports no leave. If its cell unloads, only the player leaves it.
     pub fn trigger_leaves(&self, trigger: u32, actor: u32) -> bool {
         let GameLayer::Running(g, ..) = self else { return false };
@@ -325,6 +333,18 @@ impl GameLayer {
         std::mem::take(&mut g.music_requests).into_iter().map(|m| m.0).collect()
     }
 
+    /// Scripts' TriggerHitShader strengths since the last look, taken.
+    pub fn take_hit_shaders(&mut self) -> Vec<f32> {
+        let GameLayer::Running(g, ..) = self else { return Vec::new() };
+        std::mem::take(&mut g.ui.hit_shaders)
+    }
+
+    /// Scripts' FadeSFX calls since the last look (seconds of the fade), taken.
+    pub fn take_sfx_fades(&mut self) -> Vec<f32> {
+        let GameLayer::Running(g, ..) = self else { return Vec::new() };
+        std::mem::take(&mut g.ui.sfx_fades)
+    }
+
     /// The films the game's scripts asked for (PlayBink): their paths under `Data`, taken.
     pub fn take_films(&mut self) -> Vec<String> {
         let GameLayer::Running(g, ..) = self else { return Vec::new() };
@@ -392,7 +412,9 @@ impl GameLayer {
     /// IsTimePassing answer from it.
     pub fn rest_begin(&mut self, sleep: bool, hours: u32) {
         if let GameLayer::Running(g, ..) = self {
-            g.rest.begin(sleep, hours);
+            // NVForever's own start of a rest: Times Slept, the extenders' sleep/wait
+            // handlers, then the rest itself.
+            g.begin_rest(sleep, hours);
         }
     }
 
@@ -422,6 +444,17 @@ impl GameLayer {
     pub fn pass_hour(&mut self) -> Option<[f32; 5]> {
         let GameLayer::Running(g, ..) = self else { return None };
         let c = g.world.advance_hours(1.0).ok()?;
+        // What the hour does to the player (NVForever's `pass_hours`): effects run on by
+        // its seconds, Hardcore's needs rise, and a sleep outside Hardcore restores Health
+        // and heals crippled limbs. Only the clock moved before: an hour slept in a bed
+        // healed nothing (device log 2026-12-09, health 76 before and after).
+        let sleeping = g.rest.sleeping();
+        let min = g.tweaks.sleep_heal_min_hours;
+        let heal = min == 0 || g.rest.sleep_hours() >= min;
+        let passed = g.pass_hours_healing(1.0, sleeping, heal);
+        if passed.health_restored > 0.0 || !passed.limbs_healed.is_empty() {
+            crate::info!("Sleep: {:.0} Health restored, {} crippled limb(s) healed", passed.health_restored, passed.limbs_healed.len());
+        }
         g.choose_packages_now();
         Some([c.year, c.month, c.day, c.hour, c.days_passed])
     }
@@ -458,6 +491,16 @@ impl GameLayer {
     pub fn ref_enabled(&self, r: u32) -> bool {
         let GameLayer::Running(g, ..) = self else { return true };
         g.present(FormId(r))
+    }
+
+    /// Whether the game has reference `r` on: None for a reference it does not know (set
+    /// dressing left out of `game.snap` by an older cook), for the caller to fall back on
+    /// how the reference is placed.
+    pub fn ref_enabled_known(&self, r: u32) -> Option<bool> {
+        let GameLayer::Running(g, ..) = self else { return None };
+        let id = FormId(r);
+        let enabled = g.world.is_enabled(id).ok()?;
+        Some(enabled && g.world.peek(id).is_none_or(|s| !s.deleted()))
     }
 
     pub fn term_open(&mut self, r: u32, name: &str) -> Result<TermSession, String> {
