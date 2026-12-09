@@ -223,6 +223,37 @@ pub fn abs(_g: &mut Game, _ctx: &Ctx, a: &Args) -> Result<Value, String> {
     Ok(Value::Num(a.num(0)?.abs()))
 }
 
+/// Sin, Cos and Tan take degrees; with the optional second argument set they are the inverse
+/// (ASin, ACos, ATan) and return degrees [documented: GECK wiki Sin, Cos, Tan: "sin x 1 will
+/// return the arcsine of x in degrees"]. Opcodes 0x121C, 0x121D, 0x121E [documented:
+/// schemas/script/command_opcodes.json Sin 4636, Cos 4637, Tan 4638]. Called by Fallout 3 and
+/// Broken Steel scripts only (the Take It Back flak aimer, the Broken Steel aiming triggers),
+/// as `Tan x 1` and `Sin x 1` [observed: fnvtool script coverage, TTW load order,
+/// 2026-12-07]. Out-of-range input to ASin and ACos is clamped to -1..1 so they never give NaN
+/// [decision].
+fn trig(a: &Args, f: fn(f64) -> f64, inv: fn(f64) -> f64, clamp: bool) -> Result<Value, String> {
+    let x = a.num(0)?;
+    let v = if a.num_or(1, 0.0) != 0.0 {
+        let x = if clamp { x.clamp(-1.0, 1.0) } else { x };
+        inv(x).to_degrees()
+    } else {
+        f(x.to_radians())
+    };
+    Ok(Value::Num(if v.is_finite() { v } else { 0.0 }))
+}
+
+pub fn sin(_g: &mut Game, _ctx: &Ctx, a: &Args) -> Result<Value, String> {
+    trig(a, f64::sin, f64::asin, true)
+}
+
+pub fn cos(_g: &mut Game, _ctx: &Ctx, a: &Args) -> Result<Value, String> {
+    trig(a, f64::cos, f64::acos, true)
+}
+
+pub fn tan(_g: &mut Game, _ctx: &Ctx, a: &Args) -> Result<Value, String> {
+    trig(a, f64::tan, f64::atan, false)
+}
+
 /// The day of the week, 0 Sunday … 6 Saturday [documented: GECK wiki GetDayOfWeek]: the
 /// whole days of GameDaysPassed modulo 7, day 0 (13 October 2281) a Sunday [observed,
 /// function probes `fp1_queries` / `fp6_calendar` 2026-10-17: 5 at GameDaysPassed 12.39;

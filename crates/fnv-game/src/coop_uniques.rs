@@ -255,7 +255,7 @@ pub fn compute(data: &GameData, forms: &FormStore, refs: &RefTable) -> Uniques {
     for (c, owner) in data.units.iter().zip(&owners) {
         let Some(owner) = owner else { continue };
         calls.clear();
-        unit_gives(data, &c.unit, &c.program, &mut calls);
+        unit_gives(data, &c.unit, c.program(), &mut calls);
         // The rule [design]: a unique comes from that one quest.
         // What a line sells for caps (the clinic's implants, the cashier's chips) is bought,
         // and what a background quest's own script hands out (running from the game's

@@ -367,7 +367,7 @@ impl Game<'_> {
         if let Some(&t) = self.other.doors.get(&door) {
             return Some(t);
         }
-        let t = self.world.placed.get(door)?.teleport?;
+        let t = self.world.placed.get(door)?.teleport()?;
         Some((t.door, t.pos, t.rot[2]))
     }
 }
@@ -598,7 +598,7 @@ pub(crate) fn call(g: &mut Game, ctx: &RunCtx, name: &str, subject: Option<FormI
             let event = args.get(2).map(|_| num(args, 2, -1.0));
             let found = op >= 0.0
                 && s.and_then(|s| g.data.script(s)).is_some_and(|c| {
-                    c.program.blocks.iter().filter(|b| event.is_none_or(|e| f64::from(b.event) == e)).any(|b| serde_json::to_value(b).is_ok_and(|v| calls_opcode(&v, op as u64)))
+                    c.program().blocks.iter().filter(|b| event.is_none_or(|e| f64::from(b.event) == e)).any(|b| serde_json::to_value(b).is_ok_and(|v| calls_opcode(&v, op as u64)))
                 });
             yes(found)
         }

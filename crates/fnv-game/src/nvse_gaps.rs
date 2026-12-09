@@ -369,7 +369,7 @@ fn inv_extra(g: &Game, holder: FormId, item: FormId, equipped_only: bool) -> (Op
 fn world_extra(g: &Game, r: FormId) -> (Option<f32>, u8) {
     match g.world.peek(r) {
         Some(s) => (s.extra.condition, s.extra.mods),
-        None => (g.world.placed.get(r).and_then(|p| p.health), 0),
+        None => (g.world.placed.get(r).and_then(|p| p.health()), 0),
     }
 }
 

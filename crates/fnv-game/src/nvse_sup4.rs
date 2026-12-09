@@ -258,7 +258,7 @@ pub(crate) fn call(g: &mut Game, ctx: &RunCtx, name: &str, subject: Option<FormI
             let mut found = Vec::new();
             for c in near_cells(g, num(args, 0, 0.0)) {
                 for r in g.refs_in_cell(c, false) {
-                    if g.world.placed.get(r).is_some_and(|p| p.map_marker.is_some()) {
+                    if g.world.placed.get(r).is_some_and(|p| p.map_marker().is_some()) {
                         found.push(XVal::Ref(r.0));
                     }
                 }

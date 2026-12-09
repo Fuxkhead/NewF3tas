@@ -42,7 +42,7 @@ impl Game<'_> {
     /// Whether only its activate parents can set `r` off (XAPD "Parent Activate Only"):
     /// the player's hand is refused [hypothesis: the flag's meaning from its name].
     pub fn parent_activate_only(&self, r: FormId) -> bool {
-        self.world.placed.get(r).is_some_and(|p| p.parent_activate_only)
+        self.world.placed.get(r).is_some_and(|p| p.parent_activate_only())
     }
 
     /// `parent` was activated by its default action: queue its activate children.

@@ -744,7 +744,7 @@ pub(crate) fn call(g: &mut Game, _ctx: &RunCtx, name: &str, subject: Option<Form
         }
         // `[ref]`: XAPD "Parent Activate Only" [documented: IsParentActivateOnly; the
         // flag: `PlacedRef::parent_activate_only`].
-        "isparentactivateonly" => yes(form(args, 0).or(subject).and_then(|r| g.world.placed.get(r)).is_some_and(|p| p.parent_activate_only)),
+        "isparentactivateonly" => yes(form(args, 0).or(subject).and_then(|r| g.world.placed.get(r)).is_some_and(|p| p.parent_activate_only())),
         // ---- form flags and playability ----
         // `form flag`: 1 when any bit of `flag` is among the form's record flags
         // [documented: GetFormFlag's table; observed: `w6d2_32_lutana_form_flag_service_and_casino`],

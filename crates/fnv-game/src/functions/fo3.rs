@@ -352,7 +352,7 @@ impl Game<'_> {
         if self.extra.get(&actor).is_some_and(|e| e.merchant_container_cleared) {
             return None;
         }
-        self.extra.get(&actor).and_then(|e| e.merchant_container).or_else(|| self.world.placed.get(actor).and_then(|p| p.merchant_container))
+        self.extra.get(&actor).and_then(|e| e.merchant_container).or_else(|| self.world.placed.get(actor).and_then(|p| p.merchant_container()))
     }
 
     /// Whether `actor` waits after Wait: the package it waits in is still its current one.

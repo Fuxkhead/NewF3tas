@@ -410,6 +410,16 @@ impl Game<'_> {
                     self.provocations.notes.push(Note::Ignored { actor, by, why: "both were fighting someone else" });
                     return false;
                 }
+                // A stray hit on someone on the player's side of a fight: an actor that
+                // would attack one of those fighting the player, though not (yet) in
+                // combat itself, as Lyons' Pride standing back while the player fires the
+                // Fat Man at the Behemoth at Galaxy News Radio (playtest 2026-12-08:
+                // Vargas and Lyons turned on the player at the first splash) [design].
+                let foes: Vec<FormId> = self.awareness.actors.iter().filter(|(id, a)| **id != actor && a.state.in_combat() && a.targets.contains_key(&by)).map(|(id, _)| *id).collect();
+                if foes.into_iter().any(|f| !self.is_dead(f) && self.would_attack(actor, f)) {
+                    self.provocations.notes.push(Note::Ignored { actor, by, why: "it is on the player's side against those fighting the player" });
+                    return false;
+                }
                 1
             }
         };

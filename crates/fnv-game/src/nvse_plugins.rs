@@ -367,7 +367,7 @@ pub(crate) fn call(g: &mut Game, _ctx: &RunCtx, name: &str, subject: Option<Form
         // Goodsprings marker's RepNVGoodsprings, set to Primm's and back].
         "getmapmarkerrep" => {
             let r = subject.unwrap_or(FormId(0));
-            let rec = g.world.placed.get(r).and_then(|p| p.marker_reputation);
+            let rec = g.world.placed.get(r).and_then(|p| p.marker_reputation());
             XVal::Ref(g.gaps.marker_reputations.get(&r).copied().unwrap_or(rec).map_or(0, |f| f.0))
         }
         // Omitted argument clears the marker reputation; passing a valid REPU sets it;

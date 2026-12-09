@@ -465,7 +465,7 @@ impl Game<'_> {
         let p = self.world.peek(FormId::PLAYER_REF)?;
         let player_world = p.cell.and_then(|c| self.world.placed.world_of(c));
         let mut best: Option<(f32, f32, u32)> = None;
-        for m in self.world.placed.refs.values().filter(|r| r.map_marker.is_some()) {
+        for m in self.world.placed.refs.values().filter(|r| r.map_marker().is_some()) {
             let dest = self.fast_travel_destination(m.id).unwrap_or(m);
             let dest_world = dest.cell.and_then(|c| self.world.placed.world_of(c));
             let same_space = if player_world.is_some() || dest_world.is_some() {

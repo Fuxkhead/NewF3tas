@@ -449,7 +449,7 @@ pub fn extract(data: &GameData, refs: &RefTable, nav: Option<&fnv_nav::NavRecord
     let ref_base: HashMap<u32, u32> = refs.refs.iter().map(|(id, r)| (id.0, r.base.0)).collect();
     let mut f = Facts::default();
     use rayon::prelude::*;
-    f.units = data.units.par_iter().map(|c| unit_facts(data, &ref_base, &c.unit, &c.program)).collect();
+    f.units = data.units.par_iter().map(|c| unit_facts(data, &ref_base, &c.unit, &c.program())).collect();
     for (i, u) in f.units.iter().enumerate() {
         match &u.owner {
             UnitOwner::Script { form } => {
@@ -570,7 +570,7 @@ pub fn extract(data: &GameData, refs: &RefTable, nav: Option<&fnv_nav::NavRecord
         if let Some(a) = f.actors.get_mut(&base) {
             a.placed = true;
         }
-        if !(sig == "DOOR" || scripted.contains(&base) || r.primitive.is_some()) {
+        if !(sig == "DOOR" || scripted.contains(&base) || r.primitive().is_some()) {
             continue;
         }
         f.refs.insert(
@@ -584,8 +584,8 @@ pub fn extract(data: &GameData, refs: &RefTable, nav: Option<&fnv_nav::NavRecord
                 disabled: r.initially_disabled(),
                 enable_parent: r.enable_parent.map(|e| e.reference.0),
                 lock: r.lock.map(|l| (l.level, l.key.map(|k| k.0))),
-                teleport: r.teleport.is_some(),
-                radius: r.primitive.map(|p| if p.sphere { p.bounds[0] } else { p.bounds[0].max(p.bounds[1]) }),
+                teleport: r.teleport().is_some(),
+                radius: r.primitive().map(|p| if p.sphere { p.bounds[0] } else { p.bounds[0].max(p.bounds[1]) }),
                 nav_near: None,
             },
         );

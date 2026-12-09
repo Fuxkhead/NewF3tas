@@ -102,7 +102,7 @@ pub(crate) fn note_set_av(g: &mut Game, ctx: &Ctx, a: &Args) {
 
 /// A reference's activation prompt: SetRefActivationPromptOverride's, else its own XATO.
 pub fn activation_prompt(g: &Game, r: FormId) -> Option<String> {
-    g.other.jg6.prompts.get(&r).cloned().or_else(|| g.world.placed.get(r).and_then(|p| p.prompt.clone()))
+    g.other.jg6.prompts.get(&r).cloned().or_else(|| g.world.placed.get(r).and_then(|p| p.prompt().cloned()))
 }
 
 /// The temporary effects GetTempEffects lists for `a`, in its order (indices into
@@ -412,12 +412,12 @@ pub(crate) fn call(g: &mut Game, ctx: &RunCtx, name: &str, subject: Option<FormI
         // only, so type 3 reads 0 here.
         "getprimitivetype" => {
             let Some(r) = subject.filter(|r| !g.other.jg6.removed_primitives.contains(r)) else { return Some(Ok(zero)) };
-            XVal::Num(g.world.placed.get(r).and_then(|p| p.primitive.as_ref()).map_or(0.0, |p| if p.sphere { 2.0 } else { 1.0 }))
+            XVal::Num(g.world.placed.get(r).and_then(|p| p.primitive()).map_or(0.0, |p| if p.sphere { 2.0 } else { 1.0 }))
         }
         // 1 when the reference had a primitive [documented: RemovePrimitive].
         "removeprimitive" => {
             let Some(r) = subject else { return Some(Ok(zero)) };
-            let had = g.world.placed.get(r).is_some_and(|p| p.primitive.is_some()) && !g.other.jg6.removed_primitives.contains(&r);
+            let had = g.world.placed.get(r).is_some_and(|p| p.primitive().is_some()) && !g.other.jg6.removed_primitives.contains(&r);
             if had {
                 g.other.jg6.removed_primitives.insert(r);
             }

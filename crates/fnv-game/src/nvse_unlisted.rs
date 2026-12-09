@@ -204,7 +204,7 @@ fn nearest_marker(g: &mut Game, r: FormId, cell: FormId) -> Option<String> {
     let best = placed
         .refs
         .iter()
-        .filter(|(_, m)| m.map_marker.is_some() && m.cell.and_then(|c| placed.world_of(c)) == Some(world))
+        .filter(|(_, m)| m.map_marker().is_some() && m.cell.and_then(|c| placed.world_of(c)) == Some(world))
         .map(|(&id, m)| (id, (m.pos[0] - p[0]).hypot(m.pos[1] - p[1])))
         .filter(|(id, _)| g.gaps.marker_names.contains_key(id) || g.data.full_names.contains_key(id))
         .min_by(|a, b| a.1.total_cmp(&b.1))?

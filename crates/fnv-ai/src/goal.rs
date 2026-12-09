@@ -301,7 +301,7 @@ const BODY_STEP: f32 = 64.0;
 /// reference is now.
 fn in_volume(game: &Game, reference: FormId, p: [f32; 3]) -> bool {
     let Some(placed) = game.world.placed.get(reference) else { return false };
-    let Some(prim) = placed.primitive else { return false };
+    let Some(prim) = placed.primitive() else { return false };
     let (pos, rot) = match game.world.peek(reference) {
         Some(s) => (s.pos, s.rot),
         None => (placed.pos, placed.rot),
@@ -359,7 +359,7 @@ impl Trigger {
                 if place.space != target.space {
                     return None;
                 }
-                match game.world.placed.get(*reference).and_then(|p| p.primitive.map(|prim| (p, prim))) {
+                match game.world.placed.get(*reference).and_then(|p| p.primitive().map(|prim| (p, prim))) {
                     Some((placed, prim)) if !prim.sphere => {
                         let (pos, rot) = game.world.peek(*reference).map_or((placed.pos, placed.rot), |s| (s.pos, s.rot));
                         let r = fnv_world::transform::ref_rotation(rot);
@@ -390,7 +390,7 @@ impl Trigger {
     pub fn has_room(&self, game: &Game) -> bool {
         match self {
             Trigger::None | Trigger::Never => false,
-            Trigger::NearReference { reference, radius } => *radius > 0.0 || game.world.placed.get(*reference).is_some_and(|p| p.primitive.is_some()),
+            Trigger::NearReference { reference, radius } => *radius > 0.0 || game.world.placed.get(*reference).is_some_and(|p| p.primitive().is_some()),
             Trigger::Near { radius, .. } | Trigger::NearActor { radius } => *radius > 0.0,
             Trigger::InCell(_) => true,
         }

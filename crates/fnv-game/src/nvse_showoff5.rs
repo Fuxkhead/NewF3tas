@@ -525,7 +525,7 @@ pub(crate) fn call(g: &mut Game, ctx: &RunCtx, name: &str, subject: Option<FormI
                     Some(b) => {
                         let (cond, mods) = match g.world.peek(r) {
                             Some(s) => (s.extra.condition, s.extra.mods),
-                            None => (g.world.placed.get(r).and_then(|p| p.health), 0),
+                            None => (g.world.placed.get(r).and_then(|p| p.health()), 0),
                         };
                         (None, b, cond, mods)
                     }

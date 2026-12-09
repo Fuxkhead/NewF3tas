@@ -167,18 +167,26 @@ pub struct PlacedRef {
     pub scale: Option<f32>,
     /// XCNT: stack size of an item reference.
     pub count: Option<i32>,
-    /// XAMT Ammo Type and XAMC Ammo Count of a placed weapon [documented: xEdit REFR]:
-    /// picked up, the weapon comes with that ammo (docs/spec-notes/world-fields.md §1)
-    /// (not written to JSON).
-    #[serde(skip)]
-    pub ammo: Option<(FormId, i32)>,
-    /// XHLP: condition of a placed weapon or armour as a fraction of full health.
-    pub health: Option<f32>,
     pub owner: Option<FormId>,
     pub lock: Option<Lock>,
-    pub teleport: Option<Teleport>,
     pub enable_parent: Option<EnableParent>,
     pub linked: Option<FormId>,
+    /// ONAM "Open by Default" (doors) [documented: xEdit wbDefinitionsFNV.pas REFR].
+    pub open_by_default: bool,
+    #[serde(skip)]
+    pub radius: Option<f32>,
+    /// The fields few references have (a load door's destination, a map marker, a
+    /// trigger's primitive, a merchant's container, ...), boxed: kept inline they made each
+    /// reference 304 bytes on the Vita, 212 467 of them with Tale of Two Wastelands. Read
+    /// them through the methods of the same names ([`PlacedRef::teleport`] and so on).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub extra: Option<Box<RefExtra>>,
+}
+
+/// [`PlacedRef::extra`]: what few references carry.
+#[derive(fnv_snap::Snap, Debug, Clone, PartialEq, Serialize, Default)]
+pub struct RefExtra {
+    pub teleport: Option<Teleport>,
     /// XPRD: seconds an actor waits at this patrol point before going on to the next
     /// linked one [documented: xEdit patrol data; GECK wiki, Idle Markers "Idle Time"].
     pub patrol_idle: Option<f32>,
@@ -191,8 +199,6 @@ pub struct PlacedRef {
     /// wbDefinitionsFNV.pas REFR, "Map Marker Reputation"].
     #[serde(skip)]
     pub marker_reputation: Option<FormId>,
-    /// ONAM "Open by Default" (doors) [documented: xEdit wbDefinitionsFNV.pas REFR].
-    pub open_by_default: bool,
     /// XPRM, when it is a box or a sphere (not written to JSON: the tools' output
     /// stays as it was).
     #[serde(skip)]
@@ -215,8 +221,6 @@ pub struct PlacedRef {
     /// radius"]. docs/spec-notes/radiation.md §2. Not written to JSON.
     #[serde(skip)]
     pub radiation: Option<f32>,
-    #[serde(skip)]
-    pub radius: Option<f32>,
     /// XEZN: the reference's own encounter zone, over its cell's
     /// (docs/spec-notes/encounter-zones.md §1). Not written to JSON.
     #[serde(skip)]
@@ -230,12 +234,76 @@ pub struct PlacedRef {
     /// wbDefinitionsFNV.pas REFR "Map Marker Data"]. Not written to JSON.
     #[serde(skip)]
     pub map_marker: Option<MapMarker>,
+    /// XAMT Ammo Type and XAMC Ammo Count of a placed weapon [documented: xEdit REFR]:
+    /// picked up, the weapon comes with that ammo (docs/spec-notes/world-fields.md §1)
+    /// (not written to JSON).
+    #[serde(skip)]
+    pub ammo: Option<(FormId, i32)>,
+    /// XHLP: condition of a placed weapon or armour as a fraction of full health.
+    pub health: Option<f32>,
     /// XRDO: a radio station's broadcast. Not written to JSON.
     #[serde(skip)]
     pub radio: Option<RadioData>,
 }
 
+impl RefExtra {
+    /// Nothing set: the reference needs no box.
+    pub fn is_empty(&self) -> bool {
+        *self == RefExtra::default()
+    }
+}
+
 impl PlacedRef {
+    // The rarely set fields, in [`PlacedRef::extra`].
+    pub fn teleport(&self) -> Option<Teleport> {
+        self.extra.as_ref().and_then(|e| e.teleport)
+    }
+    pub fn patrol_idle(&self) -> Option<f32> {
+        self.extra.as_ref().and_then(|e| e.patrol_idle)
+    }
+    pub fn patrol_topic(&self) -> Option<FormId> {
+        self.extra.as_ref().and_then(|e| e.patrol_topic)
+    }
+    pub fn merchant_container(&self) -> Option<FormId> {
+        self.extra.as_ref().and_then(|e| e.merchant_container)
+    }
+    pub fn marker_reputation(&self) -> Option<FormId> {
+        self.extra.as_ref().and_then(|e| e.marker_reputation)
+    }
+    pub fn primitive(&self) -> Option<Primitive> {
+        self.extra.as_ref().and_then(|e| e.primitive)
+    }
+    pub fn activate_parents(&self) -> &[ActivateParent] {
+        self.extra.as_ref().map_or(&[], |e| &e.activate_parents[..])
+    }
+    pub fn parent_activate_only(&self) -> bool {
+        self.extra.as_ref().is_some_and(|e| e.parent_activate_only)
+    }
+    pub fn prompt(&self) -> Option<&String> {
+        self.extra.as_ref().and_then(|e| e.prompt.as_ref())
+    }
+    pub fn radiation(&self) -> Option<f32> {
+        self.extra.as_ref().and_then(|e| e.radiation)
+    }
+    pub fn encounter_zone(&self) -> Option<FormId> {
+        self.extra.as_ref().and_then(|e| e.encounter_zone)
+    }
+    pub fn level_modifier(&self) -> Option<i32> {
+        self.extra.as_ref().and_then(|e| e.level_modifier)
+    }
+    pub fn map_marker(&self) -> Option<MapMarker> {
+        self.extra.as_ref().and_then(|e| e.map_marker)
+    }
+    pub fn ammo(&self) -> Option<(FormId, i32)> {
+        self.extra.as_ref().and_then(|e| e.ammo)
+    }
+    pub fn health(&self) -> Option<f32> {
+        self.extra.as_ref().and_then(|e| e.health)
+    }
+    pub fn radio(&self) -> Option<RadioData> {
+        self.extra.as_ref().and_then(|e| e.radio)
+    }
+
     pub fn initially_disabled(&self) -> bool {
         self.flags & FLAG_INITIALLY_DISABLED != 0
     }
@@ -371,10 +439,10 @@ impl RefTable {
                 if let Some(c) = pr.cell {
                     t.by_cell.entry(c).or_default().push(pr.id);
                 }
-                if let Some(m) = pr.merchant_container {
+                if let Some(m) = pr.merchant_container() {
                     t.merchant_containers.entry(m).or_default().push(pr.id);
                 }
-                for p in &pr.activate_parents {
+                for p in pr.activate_parents() {
                     t.activate_children.entry(p.reference).or_default().push((pr.id, p.delay));
                 }
                 t.refs.insert(pr.id, pr);
@@ -411,7 +479,7 @@ impl RefTable {
     /// zone wins over its cell's].
     pub fn zone_of(&self, id: FormId) -> Option<FormId> {
         let p = self.get(id)?;
-        p.encounter_zone.or_else(|| self.cell_zone(p.cell?))
+        p.encounter_zone().or_else(|| self.cell_zone(p.cell?))
     }
 
     /// The worldspace a cell belongs to (`None`: an interior, or a cell not indexed).
@@ -564,33 +632,13 @@ fn load_ref(
             pop_in: v.get("flags").is_some_and(|f| has_flag(f, "Pop In")),
         })
     });
-    Some(PlacedRef {
-        id,
-        sig: r.header.sig,
-        edid: first(&d, b"EDID").and_then(text),
-        base,
-        cell: Some(cell),
-        stored_in: Some(cell),
-        plugin: pi as u8,
-        flags: r.header.flags,
-        in_persistent_group,
-        pos: pos.unwrap_or_default(),
-        rot: rot.unwrap_or_default(),
-        scale: first(&d, b"XSCL").and_then(serde_json::Value::as_f64).map(|s| s as f32),
-        count: first(&d, b"XCNT").and_then(serde_json::Value::as_i64).map(|c| c as i32),
-        ammo: fid(first(&d, b"XAMT"), "XAMT", issues).map(|a| (a, first(&d, b"XAMC").and_then(serde_json::Value::as_i64).unwrap_or(0) as i32)).filter(|a| a.1 > 0),
-        health: first(&d, b"XHLP").and_then(serde_json::Value::as_f64).map(|h| h as f32),
-        owner: fid(first(&d, b"XOWN"), "XOWN", issues),
-        lock,
+    let extra = RefExtra {
         teleport,
-        enable_parent,
-        linked: fid(first(&d, b"XLKR"), "XLKR", issues),
         patrol_idle: first(&d, b"XPRD").and_then(|v| v.as_f64()).map(|x| x as f32),
         // The map marker's TNAM decodes as a struct, the patrol topic as a FormID.
         patrol_topic: if d.iter().any(|x| &x.sig == b"XPPA") { all(&d, b"TNAM").find(|v| v.is_string()).and_then(|v| fid(Some(v), "TNAM", issues)) } else { None },
         merchant_container: fid(first(&d, b"XMRC"), "XMRC", issues),
         marker_reputation: fid(first(&d, b"WMI1"), "WMI1", issues),
-        open_by_default: first(&d, b"ONAM").is_some(),
         primitive: first(&d, b"XPRM").and_then(|v| {
             let sphere = match v.get("type").and_then(|t| t.as_str()) {
                 Some("Box") => false,
@@ -605,19 +653,42 @@ fn load_ref(
         parent_activate_only: first(&d, b"XAPD").is_some_and(truthy),
         prompt: first(&d, b"XATO").and_then(text).filter(|t| !t.trim().is_empty()),
         radiation: first(&d, b"XRAD").and_then(serde_json::Value::as_f64).map(|x| x as f32),
-        radius: first(&d, b"XRDS").and_then(serde_json::Value::as_f64).map(|x| x as f32),
         encounter_zone: fid(first(&d, b"XEZN"), "XEZN", issues),
         level_modifier: first(&d, b"XLCM").and_then(serde_json::Value::as_i64).map(|x| x as i32),
         map_marker: d.iter().any(|x| &x.sig == b"XMRK").then(|| MapMarker {
             flags: first(&d, b"FNAM").and_then(code).unwrap_or(0) as u8,
             kind: all(&d, b"TNAM").find_map(|v| v.get("marker_type").and_then(code)).unwrap_or(0) as u8,
         }),
+        ammo: fid(first(&d, b"XAMT"), "XAMT", issues).map(|a| (a, first(&d, b"XAMC").and_then(serde_json::Value::as_i64).unwrap_or(0) as i32)).filter(|a| a.1 > 0),
+        health: first(&d, b"XHLP").and_then(serde_json::Value::as_f64).map(|h| h as f32),
         radio: first(&d, b"XRDO").map(|v| RadioData {
             radius: num(v, "range_radius").unwrap_or(0.0) as f32,
             range: v.get("broadcast_range_type").and_then(broadcast_range_code).unwrap_or(0) as u32,
             static_percent: num(v, "static_percentage").unwrap_or(0.0) as f32,
             position_ref: fid(v.get("position_reference"), "XRDO", issues),
         }),
+    };
+    Some(PlacedRef {
+        id,
+        sig: r.header.sig,
+        edid: first(&d, b"EDID").and_then(text),
+        base,
+        cell: Some(cell),
+        stored_in: Some(cell),
+        plugin: pi as u8,
+        flags: r.header.flags,
+        in_persistent_group,
+        pos: pos.unwrap_or_default(),
+        rot: rot.unwrap_or_default(),
+        scale: first(&d, b"XSCL").and_then(serde_json::Value::as_f64).map(|s| s as f32),
+        count: first(&d, b"XCNT").and_then(serde_json::Value::as_i64).map(|c| c as i32),
+        owner: fid(first(&d, b"XOWN"), "XOWN", issues),
+        lock,
+        enable_parent,
+        linked: fid(first(&d, b"XLKR"), "XLKR", issues),
+        open_by_default: first(&d, b"ONAM").is_some(),
+        radius: first(&d, b"XRDS").and_then(serde_json::Value::as_f64).map(|x| x as f32),
+        extra: (!extra.is_empty()).then(|| Box::new(extra)),
     })
 }
 

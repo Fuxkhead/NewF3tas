@@ -406,7 +406,7 @@ fn world_ref_health(g: &mut Game, r: FormId, set: bool, args: &[XVal]) -> XVal {
     if !set {
         let condition = match g.world.peek(r) {
             Some(s) => s.extra.condition,
-            None => g.world.placed.get(r).and_then(|p| p.health),
+            None => g.world.placed.get(r).and_then(|p| p.health()),
         };
         return XVal::Num(full * f64::from(condition.unwrap_or(1.0)));
     }

@@ -597,7 +597,7 @@ pub(crate) fn call(g: &mut Game, ctx: &RunCtx, name: &str, subject: Option<FormI
         // savebaked in the original; here it lasts for the session [not built: saving].
         "getradiationextradata" => {
             let Some(r) = subject else { return Some(Ok(zero)) };
-            XVal::Num(g.showoff.radiation.get(&r).copied().or_else(|| g.world.placed.get(r).and_then(|p| p.radiation)).map_or(0.0, f64::from))
+            XVal::Num(g.showoff.radiation.get(&r).copied().or_else(|| g.world.placed.get(r).and_then(|p| p.radiation())).map_or(0.0, f64::from))
         }
         "setradiationextradata" => {
             let Some(r) = subject else { return Some(Ok(zero)) };

@@ -173,7 +173,7 @@ pub struct Exposure {
 pub fn markers(refs: &RefTable) -> HashMap<FormId, Vec<RadMarker>> {
     let mut out: HashMap<FormId, Vec<RadMarker>> = HashMap::new();
     for (&id, p) in &refs.refs {
-        let (Some(level), Some(cell)) = (p.radiation, p.cell) else { continue };
+        let (Some(level), Some(cell)) = (p.radiation(), p.cell) else { continue };
         if level <= 0.0 {
             continue;
         }

@@ -35,7 +35,7 @@ const REMOVE_ITEM: u16 = 0x1052;
 /// add without removing].
 fn exchanges_chips(data: &GameData, unit: &Compiled) -> bool {
     let (mut adds, mut removes, mut chip) = (false, false, false);
-    unit.program.walk(&mut |s| {
+    unit.program().walk(&mut |s| {
         let Stmt::Call { call } = s else { return };
         if call.opcode != ADD_ITEM && call.opcode != REMOVE_ITEM {
             return;
@@ -59,7 +59,7 @@ fn exchanges_chips(data: &GameData, unit: &Compiled) -> bool {
 fn only_takes_leave(data: &GameData, d: &InfoDef) -> bool {
     let calls_nothing = |u: crate::data::UnitId| {
         let mut n = BTreeMap::new();
-        crate::intro::calls(&data.unit(u).program, &mut n);
+        crate::intro::calls(data.unit(u).program(), &mut n);
         n.is_empty()
     };
     d.has(crate::data::info_flag::GOODBYE) && d.choices.is_empty() && d.begin.into_iter().chain(d.end).all(calls_nothing)
@@ -71,7 +71,7 @@ fn only_takes_leave(data: &GameData, d: &InfoDef) -> bool {
 fn guest_lines(data: &GameData) -> BTreeSet<FormId> {
     let calls = |u: crate::data::UnitId| {
         let mut n = BTreeMap::new();
-        crate::intro::calls(&data.unit(u).program, &mut n);
+        crate::intro::calls(data.unit(u).program(), &mut n);
         [SHOW_BARTER_MENU, SHOW_CARAVAN_MENU].iter().any(|o| n.contains_key(o)) || exchanges_chips(data, data.unit(u))
     };
     let mut out: BTreeSet<FormId> = data.infos.iter().filter(|(_, d)| d.begin.into_iter().chain(d.end).any(calls)).map(|(i, _)| *i).collect();
@@ -219,7 +219,7 @@ fn encounter_facts(g: &Game, unit: &Compiled, days: Option<FormId>) -> Encounter
     let actor = |r: &FormId| g.world.placed.get(*r).is_some_and(|p| &p.sig == b"ACHR" || &p.sig == b"ACRE");
     let player = Some(FormId::PLAYER_REF);
     let mut f = EncounterFacts { quests: unit.unit.refs.iter().filter_map(|s| if let RefSlot::Form(x) = s { Some(FormId(*x)) } else { None }).filter(|q| data.quests.contains_key(q)).collect(), ..Default::default() };
-    let tops = std::iter::once((None, None, &unit.program.top)).chain(unit.program.blocks.iter().map(|b| (Some(b.event), b.params.as_ref(), &b.body)));
+    let tops = std::iter::once((None, None, &unit.program().top)).chain(unit.program().blocks.iter().map(|b| (Some(b.event), b.params.as_ref(), &b.body)));
     for (event, params, body) in tops {
         let mut b = BlockScan::default();
         rec(body, &mut b, &scan_expr, &form);
@@ -1237,7 +1237,7 @@ pub fn strip_containers_of(data: &GameData) -> BTreeSet<FormId> {
     let remove_all = data.table.by_name("RemoveAllItems");
     let mut out = BTreeSet::new();
     for c in &data.units {
-        c.program.walk(&mut |s| {
+        c.program().walk(&mut |s| {
             let Stmt::Call { call } = s else { return };
             if Some(call.opcode) != remove_all || !matches!(call.on.and_then(|r| c.unit.slot(r)), Some(RefSlot::Form(f)) if f == FormId::PLAYER_REF.0) {
                 return;

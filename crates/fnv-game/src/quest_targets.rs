@@ -73,7 +73,7 @@ impl Game<'_> {
         refs.refs
             .iter()
             .filter(|(_, d)| {
-                d.teleport.is_some_and(|t| refs.get(t.door).is_some_and(|inside| inside.cell == Some(cell)))
+                d.teleport().is_some_and(|t| refs.get(t.door).is_some_and(|inside| inside.cell == Some(cell)))
                     && d.cell.is_some_and(|c| refs.cell_world.contains_key(&c))
             })
             .map(|(id, _)| *id)
@@ -204,7 +204,7 @@ impl DoorGraph {
     pub fn build(refs: &fnv_sim::RefTable) -> DoorGraph {
         let mut edges: std::collections::BTreeMap<Place, Vec<(FormId, Place)>> = Default::default();
         for (&id, d) in &refs.refs {
-            let (Some(t), Some(cell)) = (d.teleport, d.cell) else { continue };
+            let (Some(t), Some(cell)) = (d.teleport(), d.cell) else { continue };
             let Some(dest) = refs.get(t.door).and_then(|o| o.cell) else { continue };
             edges.entry(Place::of_cell(refs, cell)).or_default().push((id, Place::of_cell(refs, dest)));
         }

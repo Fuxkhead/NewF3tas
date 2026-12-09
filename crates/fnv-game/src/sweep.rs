@@ -108,7 +108,7 @@ pub fn sweep(data: &GameData, forms: &FormStore, refs: &RefTable, samples: usize
     let mut by_kind: BTreeMap<&'static str, (usize, usize)> = BTreeMap::new();
     let mut cov = Coverage::default();
     for (id, u) in data.units.iter().enumerate() {
-        if u.program.top.is_empty() {
+        if u.program().top.is_empty() {
             continue;
         }
         let (kind, ctx) = match &u.unit.owner {
@@ -211,7 +211,7 @@ pub fn probe_calls(data: &GameData, forms: &FormStore, refs: &RefTable, samples:
     let mut shapes: BTreeMap<(u16, String), Shape> = BTreeMap::new();
     for (id, u) in data.units.iter().enumerate() {
         let mut calls = Vec::new();
-        program_calls(&u.program, &mut calls);
+        program_calls(u.program(), &mut calls);
         for c in calls {
             if !matches!(crate::functions::lookup(c.opcode), Some(crate::functions::Kind::Impl(_))) {
                 continue;

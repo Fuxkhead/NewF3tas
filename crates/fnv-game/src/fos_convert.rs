@@ -1696,7 +1696,7 @@ pub fn convert_fos_with_cosave(
         };
         handled_map_markers.insert(mm.form);
         let rid = match map_id(mm.form) {
-            Ok(id) if refs.get(id).is_some_and(|r| r.map_marker.is_some() || r.base == FormId(0x10)) => id,
+            Ok(id) if refs.get(id).is_some_and(|r| r.map_marker().is_some() || r.base == FormId(0x10)) => id,
             Ok(_) => {
                 inc_skip("map_marker", "not a MapMarker reference of load order");
                 continue;

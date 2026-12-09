@@ -2957,7 +2957,7 @@ fn unit_lambda(unit: &Compiled, l: &fnv_script::ir::XExpr) -> Option<fnv_script:
         }
     }
     let fnv_script::ir::XExpr::Lambda { index, .. } = l else { return None };
-    let program = serde_json::to_value(&unit.program).ok()?;
+    let program = serde_json::to_value(unit.program()).ok()?;
     find(&program, *index as u64).and_then(|v| serde_json::from_value(v.clone()).ok())
 }
 
@@ -4088,7 +4088,7 @@ impl<'a> Game<'a> {
         let before = self.coop_rewards.paying(ctx.quest);
         let caps = |g: &Self| g.world.peek(FormId::PLAYER_REF).and_then(|s| s.inventory.as_ref()).map_or(0, |i| i.count(crate::coop_rewards::CAPS));
         let caps_before = if self.coop_rewards.on { caps(self) } else { 0 };
-        self.exec(c, &c.program.top, Locals::Temp(BTreeMap::new()), ctx);
+        self.exec(c, &c.program().top, Locals::Temp(BTreeMap::new()), ctx);
         if self.coop_rewards.on && before.is_none() {
             let bought = caps(self) < caps_before;
             self.coop_rewards.handed_out(bought);
@@ -4223,7 +4223,7 @@ impl<'a> Game<'a> {
     /// references' trees from now on, as a load order with such a script does from the
     /// start (`SceneMirror::tells_created_trees`, docs/design/nif-blocks.md).
     pub(crate) fn note_runtime_unit(&mut self, unit: &Compiled) {
-        if !self.scene.tells_created_trees() && crate::nif_blocks::NifCallFinder::new(&self.data.table).program(&unit.program) {
+        if !self.scene.tells_created_trees() && crate::nif_blocks::NifCallFinder::new(&self.data.table).program(unit.program()) {
             self.scene.set_nif_scripts();
         }
     }
@@ -4233,7 +4233,7 @@ impl<'a> Game<'a> {
     /// on an error (traced as `ScriptError`).
     pub(crate) fn run_statements(&mut self, unit: &'a Compiled, ctx: RunCtx) -> bool {
         let errors = self.events.len();
-        self.exec(unit, &unit.program.top, Locals::Temp(BTreeMap::new()), ctx);
+        self.exec(unit, &unit.program().top, Locals::Temp(BTreeMap::new()), ctx);
         let key = unit.key();
         !self.events[errors..].iter().any(|e| matches!(&e.kind, EventKind::ScriptError { unit, .. } if *unit == key))
     }
@@ -4338,7 +4338,7 @@ impl<'a> Game<'a> {
         self.depth += 1;
         self.open_run();
         let mut ex = Exec { game: self, unit, locals: Locals::Console, ctx, seconds: None };
-        let result = Vm::new(&data.table, &mut ex, opts).run_capturing_last(&unit.program.top).map_err(|e| e.to_string());
+        let result = Vm::new(&data.table, &mut ex, opts).run_capturing_last(&unit.program().top).map_err(|e| e.to_string());
         self.close_run();
         self.depth -= 1;
         if self.depth == 0 {
@@ -4470,7 +4470,7 @@ impl<'a> Game<'a> {
             self.note_runtime_unit(unit);
             unit
         };
-        let block = unit.program.blocks.iter().find(|b| b.event == fnv_script::ir::FUNCTION_BLOCK).ok_or("the script has no Function block")?;
+        let block = unit.program().blocks.iter().find(|b| b.event == fnv_script::ir::FUNCTION_BLOCK).ok_or("the script has no Function block")?;
         let data = self.data;
         let opts = self.opts();
         self.udf.push(UdfFrame { value: None, caller: None });
@@ -4756,7 +4756,7 @@ impl<'a> Game<'a> {
                 if id >= LAMBDA_BASE { "an unknown lambda".into() }
                 else { format!("{}{NOT_A_FUNCTION}", data.name(FormId(id))) }
             })?;
-            let block = unit.program.blocks.iter().find(|b| b.event == fnv_script::ir::FUNCTION_BLOCK).ok_or_else(|| format!("{}{NO_FUNCTION_BLOCK}", data.name(FormId(id))))?;
+            let block = unit.program().blocks.iter().find(|b| b.event == fnv_script::ir::FUNCTION_BLOCK).ok_or_else(|| format!("{}{NO_FUNCTION_BLOCK}", data.name(FormId(id))))?;
             (unit, CallableBody::Script(block), Locals::Temp(BTreeMap::new()))
         };
         self.udf.push(UdfFrame { value: None, caller });
@@ -5044,7 +5044,7 @@ impl<'a> Game<'a> {
             return Some(params.len());
         }
         let unit = self.callable_script(id)?;
-        let block = unit.program.blocks.iter().find(|b| b.event == fnv_script::ir::FUNCTION_BLOCK)?;
+        let block = unit.program().blocks.iter().find(|b| b.event == fnv_script::ir::FUNCTION_BLOCK)?;
         Some(block.params.iter().flatten().count())
     }
 
@@ -5316,7 +5316,7 @@ impl<'a> Game<'a> {
         }
         let mut ran = false;
         let coded = |b: &&Block| !coded_only || b.params.as_ref().is_some_and(|p| !p.is_empty());
-        for (i, b) in unit.program.blocks.iter().enumerate().filter(|(_, b)| b.event == event && coded(b)) {
+        for (i, b) in unit.program().blocks.iter().enumerate().filter(|(_, b)| b.event == event && coded(b)) {
             if !self.block_accepts(unit, key, b, subject) {
                 continue;
             }
@@ -5859,7 +5859,7 @@ impl<'a> Game<'a> {
         let data = self.data;
         let wants = |script: FormId| {
             data.script(script).is_some_and(|u| {
-                u.program.blocks.iter().any(|b| {
+                u.program().blocks.iter().any(|b| {
                     let c = match b.params.as_deref() {
                         Some([Arg::Int(c), ..]) => *c as f64,
                         Some([Arg::Enum(c), ..]) => *c as f64,
@@ -7661,7 +7661,7 @@ impl<'a> Game<'a> {
             self.emit(EventKind::ResultScript { unit: data.unit(u).key(), on: Some(actor) });
             self.run_result(u, RunCtx { self_ref: Some(actor), ..Default::default() });
         }
-        if let Some(topic) = self.world.placed.get(point).and_then(|p| p.patrol_topic) {
+        if let Some(topic) = self.world.placed.get(point).and_then(|p| p.patrol_topic()) {
             if !self.is_dead(actor) {
                 self.say(actor, None, topic, false);
             }
@@ -8487,7 +8487,7 @@ impl<'a> Game<'a> {
             g.lambda_slots.insert(handle, g.lambdas.len());
             // A lambda whose unit is gone (a plugin removed, a console line) keeps its place,
             // so the later ones keep their names; calling it fails.
-            let unit = data.unit_by_key.get(&l.unit).map(|&i| &data.units[i]);
+            let unit = data.unit_by_key.get(&crate::data::unit_key_hash(&l.unit)).map(|&i| &data.units[i]);
             // Made again after the load, it is the same lambda, but only while the unit's
             // lambda of that number is still this code: a save from before the numbering
             // reads every lambda as number 0, and an edited plugin can number other code

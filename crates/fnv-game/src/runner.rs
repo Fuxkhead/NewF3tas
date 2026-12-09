@@ -916,7 +916,7 @@ fn given_stage_world(g: &mut Game, q: FormId, done: &[i32]) {
             if !g.conditions_pass(&e.conditions, player, player, &format!("QUST {q} stage {st} (given)")) {
                 continue;
             }
-            let top = &data.unit(u).program.top;
+            let top = &data.unit(u).program().top;
             for i in 0..top.len() {
                 if matches!(&top[i], Stmt::Call { call } if call.on.is_some() && ops.contains(&call.opcode)) {
                     g.run_stmts(u, &top[i..=i], crate::game::RunCtx { quest: Some(q), ..Default::default() });
@@ -1726,7 +1726,7 @@ fn step(g: &mut Game, st: &mut RunState, a: &Action) -> Result<Observed, String>
         }
         Action::PatrolPoint { actor, point } => {
             let (a, p) = (resolve(g, actor)?, resolve(g, point)?);
-            let has_topic = g.world.placed.get(p).and_then(|r| r.patrol_topic).is_some();
+            let has_topic = g.world.placed.get(p).and_then(|r| r.patrol_topic()).is_some();
             if !g.data.patrol_scripts.contains_key(&p) && !has_topic {
                 return Err(format!("{} has no patrol script or topic", g.data.name(p)));
             }

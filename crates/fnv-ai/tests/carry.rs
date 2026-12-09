@@ -1195,7 +1195,7 @@ fn open_locked_in_place_door_allows_arrival_despite_script_refusal() {
         };
         let index = f.data.units.len();
         let compiled = Compiled::new(unit, decoded.program, 0);
-        f.data.unit_by_key.insert(compiled.key(), index);
+        f.data.unit_by_key.insert(fnv_game::data::unit_key_hash(&compiled.key()), index);
         f.data.units.push(compiled);
         f.data.scripts.insert(script, index);
         f.data.form_script.insert(FormId(SCRIPT_DOOR_BASE), script);

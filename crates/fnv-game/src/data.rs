@@ -21,11 +21,41 @@ use std::sync::{Arc, OnceLock};
 #[derive(fnv_snap::Snap, Debug, Clone)]
 pub struct Compiled {
     pub unit: ScriptUnit,
-    pub program: Program,
+    /// Read through [`Compiled::program`]: decoded from `unit.bytes` the first time it is
+    /// asked when the snapshot left it out ([`Compiled::forget_program`]: 155 125 units'
+    /// programs were 24 MiB of the Vita's heap with Tale of Two Wastelands, most for
+    /// scripts that never run).
+    program: OnceLock<Program>,
     /// Undecodable pieces (none in the shipped masters).
     pub raw: usize,
-    /// [`ScriptUnit::key`], built once in [`Compiled::new`] (#1389).
-    key: Arc<str>,
+    /// [`ScriptUnit::key`], built once in [`Compiled::new`] (#1389), or on first use when
+    /// the snapshot left it out ([`Compiled::forget_key`]: 155 125 units' keys were about
+    /// 7 MiB of the Vita's heap with Tale of Two Wastelands, most for scripts that never run).
+    key: OnceLock<Arc<str>>,
+}
+
+/// The function table programs left out of a snapshot are decoded with
+/// ([`Compiled::forget_program`]); set by [`arm_lazy_programs`] when a snapshot is read.
+static LAZY_PROGRAM_TABLE: std::sync::RwLock<Option<Arc<FunctionTable>>> = std::sync::RwLock::new(None);
+
+/// Lets units whose program a snapshot left out decode it on first use, with `table`
+/// (the snapshot's `GameData::table`). Call it once a snapshot is read, before the game
+/// runs a script.
+pub fn arm_lazy_programs(table: &FunctionTable) {
+    if let Ok(mut t) = LAZY_PROGRAM_TABLE.write() {
+        *t = Some(Arc::new(table.clone()));
+    }
+}
+
+fn decode_left_out(unit: &ScriptUnit) -> Program {
+    let table = LAZY_PROGRAM_TABLE.read().ok().and_then(|t| t.clone());
+    match table {
+        Some(t) => decode(&unit.bytes, &t).program,
+        None => {
+            tracing::warn!("{}: program left out of the snapshot and no table to decode it (arm_lazy_programs)", unit.key());
+            Program::default()
+        }
+    }
 }
 
 impl Compiled {
@@ -39,22 +69,68 @@ impl Compiled {
     /// for #1389]. Such a change would have to build a new `Compiled`.
     pub fn new(unit: ScriptUnit, program: Program, raw: usize) -> Self {
         let key: Arc<str> = Arc::from(unit.key());
-        Compiled { unit, program, raw, key }
+        Compiled { unit, program: OnceLock::from(program), raw, key: OnceLock::from(key) }
     }
 
     /// `<plugin>|<owner label>` ([`ScriptUnit::key`]).
     pub fn key(&self) -> String {
-        self.key.to_string()
+        self.shared_key().to_string()
     }
 
     /// The same key, shared: a clone copies no text. Every function call the unit's
     /// script makes carries it in its `functions::Ctx` (#1389).
     pub fn shared_key(&self) -> &Arc<str> {
-        &self.key
+        self.key.get_or_init(|| Arc::from(self.unit.key()))
+    }
+
+    /// Drops the cached key; it is built again from the unit on first use.
+    pub fn forget_key(&mut self) {
+        self.key = OnceLock::new();
+    }
+
+    /// The decoded program (decoded now from the unit's bytes if it was left out).
+    pub fn program(&self) -> &Program {
+        self.program.get_or_init(|| decode_left_out(&self.unit))
+    }
+
+    /// Runs `f` on the program without keeping a decode: the decoded program when there
+    /// is one, else one decoded for this call and dropped after it. For scans over every
+    /// unit of the load order: [`Self::program`] keeps what it decodes, and a scan that
+    /// asks it of all 155,000 units decodes and keeps them all, tens of MiB the Vita's
+    /// heap does not have (a SayTo at Megaton's gate ran `scripted_talking_actor` over
+    /// every unit and ran it out of memory: crash dump 2026-12-08).
+    pub fn with_program<R>(&self, f: impl FnOnce(&Program) -> R) -> R {
+        match self.program.get() {
+            Some(p) => f(p),
+            None => f(&decode_left_out(&self.unit)),
+        }
+    }
+
+    /// Whether the unit's compiled bytes may call the function `opcode`: they hold its two
+    /// bytes (little-endian, as a call's opcode is compiled) somewhere. False means the
+    /// unit makes no such call; true is only a maybe. A unit without bytes (compiled from
+    /// source) is a maybe.
+    pub fn may_call(&self, opcode: u16) -> bool {
+        let b = &self.unit.bytes;
+        b.is_empty() || b.windows(2).any(|w| w == opcode.to_le_bytes())
+    }
+
+    /// Replaces the program (a compile from source).
+    pub fn set_program(&mut self, program: Program) {
+        self.program = OnceLock::from(program);
+    }
+
+    /// Leaves the program out (a snapshot for the Vita): it is decoded from the unit's
+    /// bytes the first time it is asked, with the table [`arm_lazy_programs`] gave. A unit
+    /// without bytes keeps its program.
+    pub fn forget_program(&mut self) {
+        if !self.unit.bytes.is_empty() {
+            self.program = OnceLock::new();
+        }
     }
 
     pub fn has_block(&self, event: u16) -> bool {
-        self.program.blocks.iter().any(|b| b.event == event)
+        self.program().blocks.iter().any(|b| b.event == event)
     }
 
     /// Whether a GameMode block of the script tests that a reference is not in the
@@ -77,7 +153,7 @@ impl Compiled {
                 _ => false,
             })
         }
-        self.program.blocks.iter().filter(|b| b.event == crate::game::event::GAME_MODE).any(|b| rec(&b.body))
+        self.program().blocks.iter().filter(|b| b.event == crate::game::event::GAME_MODE).any(|b| rec(&b.body))
     }
 
     /// Declared type of a local variable.
@@ -978,7 +1054,7 @@ pub struct GameData {
     pub units: Vec<Compiled>,
     /// [`Compiled::key`] → unit (the first unit with that key), for finding a saved
     /// lambda's unit on load.
-    pub unit_by_key: HashMap<String, UnitId>,
+    pub unit_by_key: HashMap<u64, UnitId>,
     /// SCPT FormID → unit.
     pub scripts: HashMap<FormId, UnitId>,
     pub quests: BTreeMap<FormId, QuestDef>,
@@ -1045,8 +1121,8 @@ pub struct GameData {
     /// SCRI of every winning record that has one (base forms, quests).
     pub form_script: HashMap<FormId, FormId>,
     /// Lower-case Editor ID → FormID (every winning record with an EDID).
-    pub edids: HashMap<String, FormId>,
-    pub edid_of: HashMap<FormId, String>,
+    pub edids: fnv_sim::EdidIndex,
+    pub edid_of: fnv_sim::IdMap<String>,
     /// Record header flags of the winning records that have any (GetFlagsLow/High).
     pub form_flags: HashMap<FormId, u32>,
     /// Where each inventory item form was first defined: (plugin, place among its records),
@@ -1059,7 +1135,7 @@ pub struct GameData {
     pub object_bounds: HashMap<FormId, [i16; 6]>,
     /// The name the player sees (FULL) of every winning record that has one.
     pub full_names: HashMap<FormId, String>,
-    pub sigs: HashMap<FormId, [u8; 4]>,
+    pub sigs: fnv_sim::SigMap,
     /// Lazy cache for [`GameData::forms_of_type`], keyed by form type code, populated on
     /// first query so repeat `GetLoadedTypeArray` calls avoid scanning all `sigs` [design].
     forms_by_type_cache: std::sync::RwLock<HashMap<i32, Vec<FormId>>>,
@@ -1739,6 +1815,19 @@ pub const FIELD_SIGS: [[u8; 4]; 56] = [
     *b"STAT", *b"MSTT", *b"FURN", *b"DOOR", *b"TACT",
 ];
 
+/// [`GameData::unit_by_key`]'s key for a [`Compiled::key`]: a 64-bit FNV-1a hash of it,
+/// not the text (155 125 units' keys were 9.5 MiB of the Vita's heap with Tale of Two
+/// Wastelands). Two keys meeting on one hash among a few hundred thousand is not to be
+/// expected (about one chance in a billion).
+pub fn unit_key_hash(key: &str) -> u64 {
+    let mut h: u64 = 0xcbf2_9ce4_8422_2325;
+    for b in key.bytes() {
+        h ^= b as u64;
+        h = h.wrapping_mul(0x0000_0100_0000_01b3);
+    }
+    h
+}
+
 /// The winning records of the [`FIELD_SIGS`] types, each decoded by
 /// [`numeric_fields`] the first time a getter asks for it and kept from then on (#1093:
 /// decoding all ~68 000 up front cost 322 MB of the base game's and DLCs' GameData heap).
@@ -1750,27 +1839,115 @@ pub type Fields = Vec<([u8; 4], Json)>;
 pub struct RecordFields {
     schema: Schema,
     records: HashMap<FormId, (Record, OnceLock<Fields>)>,
+    /// Records moved out to a file of their own ([`RecordFields::page_out`]): where each
+    /// one is in it (offset, payload length) and its fields once a getter asked. On the
+    /// Vita this keeps the records' bytes on the memory card, not in the heap: a record
+    /// is read from the file the first time a getter asks for it.
+    paged: HashMap<FormId, (u32, u32, OnceLock<Fields>)>,
+    /// The file [`RecordFields::paged`] points into (set again where it is read:
+    /// [`RecordFields::set_file`]).
+    file: Option<std::path::PathBuf>,
 }
+
+/// The bytes of a record header in a paged-out records file: sig, data size, flags,
+/// form ID, version-control info, form version, second version-control info.
+const PAGED_HEADER: usize = 24;
 
 impl RecordFields {
     fn new(schema: &Schema, records: impl IntoIterator<Item = (FormId, Record)>) -> RecordFields {
-        RecordFields { schema: schema.clone(), records: records.into_iter().map(|(f, r)| (f, (r, OnceLock::new()))).collect() }
+        RecordFields {
+            schema: schema.clone(),
+            records: records.into_iter().map(|(f, r)| (f, (r, OnceLock::new()))).collect(),
+            paged: HashMap::new(),
+            file: None,
+        }
     }
 
     /// The decoded subrecords of `form`, in record order; `None` when it is not a
     /// winning record of a [`FIELD_SIGS`] type.
     pub fn get(&self, form: &FormId) -> Option<&Fields> {
-        let (r, fields) = self.records.get(form)?;
-        Some(fields.get_or_init(|| numeric_fields(&self.schema, r)))
+        if let Some((r, fields)) = self.records.get(form) {
+            return Some(fields.get_or_init(|| numeric_fields(&self.schema, r)));
+        }
+        let (offset, len, fields) = self.paged.get(form)?;
+        Some(fields.get_or_init(|| match self.read_paged(*offset, *len) {
+            Ok(r) => numeric_fields(&self.schema, &r),
+            Err(e) => {
+                tracing::warn!("record {:08X} not read from the records file: {e}", form.0);
+                Vec::new()
+            }
+        }))
     }
 
-    /// How many records there are (decoded or not).
+    /// How many records there are (decoded or not, in memory or paged out).
     pub fn len(&self) -> usize {
-        self.records.len()
+        self.records.len() + self.paged.len()
     }
 
     pub fn is_empty(&self) -> bool {
-        self.records.is_empty()
+        self.records.is_empty() && self.paged.is_empty()
+    }
+
+    /// Writes every record still in memory to `path` (its header, then its payload as
+    /// stored) and keeps only where each one is: the records' bytes leave the heap.
+    /// Returns how many records and bytes were written.
+    pub fn page_out(&mut self, path: &std::path::Path) -> std::io::Result<(usize, u64)> {
+        use std::io::Write;
+        let mut ids: Vec<FormId> = self.records.keys().copied().collect();
+        ids.sort();
+        let mut w = std::io::BufWriter::new(std::fs::File::create(path)?);
+        let mut at: u64 = 0;
+        for id in &ids {
+            let (r, fields) = self.records.remove(id).expect("listed");
+            let h = &r.header;
+            let mut head = [0u8; PAGED_HEADER];
+            head[0..4].copy_from_slice(&h.sig);
+            head[4..8].copy_from_slice(&h.data_size.to_le_bytes());
+            head[8..12].copy_from_slice(&h.flags.to_le_bytes());
+            head[12..16].copy_from_slice(&h.form_id.to_le_bytes());
+            head[16..20].copy_from_slice(&h.vc_info.to_le_bytes());
+            head[20..22].copy_from_slice(&h.form_version.to_le_bytes());
+            head[22..24].copy_from_slice(&h.vc_info2.to_le_bytes());
+            w.write_all(&head)?;
+            w.write_all(&r.raw)?;
+            let offset = u32::try_from(at).map_err(|_| std::io::Error::other("records file past 4 GiB"))?;
+            let len = u32::try_from(r.raw.len()).map_err(|_| std::io::Error::other("record past 4 GiB"))?;
+            self.paged.insert(*id, (offset, len, fields));
+            at += (PAGED_HEADER + r.raw.len()) as u64;
+        }
+        w.flush()?;
+        self.records = HashMap::new();
+        self.paged.shrink_to_fit();
+        self.file = Some(path.to_path_buf());
+        Ok((ids.len(), at))
+    }
+
+    /// Where the paged-out records are now (the snapshot may have been written elsewhere).
+    pub fn set_file(&mut self, path: impl Into<std::path::PathBuf>) {
+        self.file = Some(path.into());
+    }
+
+    fn read_paged(&self, offset: u32, len: u32) -> std::io::Result<Record> {
+        use std::io::{Read, Seek, SeekFrom};
+        let path = self.file.as_ref().ok_or_else(|| std::io::Error::other("no records file set"))?;
+        let mut f = std::fs::File::open(path)?;
+        f.seek(SeekFrom::Start(offset as u64))?;
+        let mut head = [0u8; PAGED_HEADER];
+        f.read_exact(&mut head)?;
+        let u32_at = |i: usize| u32::from_le_bytes([head[i], head[i + 1], head[i + 2], head[i + 3]]);
+        let u16_at = |i: usize| u16::from_le_bytes([head[i], head[i + 1]]);
+        let header = fnv_esm::RecordHeader {
+            sig: [head[0], head[1], head[2], head[3]],
+            data_size: u32_at(4),
+            flags: u32_at(8),
+            form_id: u32_at(12),
+            vc_info: u32_at(16),
+            form_version: u16_at(20),
+            vc_info2: u16_at(22),
+        };
+        let mut raw = vec![0u8; len as usize];
+        f.read_exact(&mut raw)?;
+        Ok(Record { header, raw: raw.into(), offset: 0 })
     }
 }
 
@@ -2078,14 +2255,14 @@ impl GameData {
             combat_styles: HashMap::new(),
             leveled_actors: HashMap::new(),
             form_script: HashMap::new(),
-            edids: HashMap::new(),
-            edid_of: HashMap::new(),
+            edids: fnv_sim::EdidIndex::new(),
+            edid_of: fnv_sim::IdMap::new(),
             item_order,
             actor_order,
             object_bounds,
             form_flags,
             full_names: HashMap::new(),
-            sigs: HashMap::new(),
+            sigs: fnv_sim::SigMap::new(),
             forms_by_type_cache: std::sync::RwLock::new(HashMap::new()),
             ini_texts: Vec::new(),
             record_fields,
@@ -2173,7 +2350,7 @@ impl GameData {
         let mut units: Vec<Compiled> = Vec::with_capacity(compiled.len());
         for c in compiled {
             unit_of.insert(c.unit.owner.clone(), units.len());
-            d.unit_by_key.entry(c.key()).or_insert(units.len());
+            d.unit_by_key.entry(unit_key_hash(&c.key())).or_insert(units.len());
             units.push(c);
         }
         if long_way {
@@ -2223,7 +2400,7 @@ impl GameData {
                 d.sigs.insert(id, sig);
                 let Some(r) = r else { continue };
                 if let Some(e) = r.edid {
-                    d.edids.entry(e.to_ascii_lowercase()).or_insert(id);
+                    d.edids.insert_if_absent(&e.to_ascii_lowercase(), id);
                     d.edid_of.insert(id, e);
                 }
                 if let Some(n) = r.full {
@@ -2564,7 +2741,7 @@ impl GameData {
     pub fn scripts_use_nif_blocks(&self) -> bool {
         *self.nif_block_scripts.get_or_init(|| {
             let finder = crate::nif_blocks::NifCallFinder::new(&self.table);
-            self.units.par_iter().any(|c| finder.program(&c.program))
+            self.units.par_iter().any(|c| finder.program(c.program()))
         })
     }
 

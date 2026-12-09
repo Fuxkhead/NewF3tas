@@ -136,7 +136,7 @@ pub fn check(data: &GameData, only: &BTreeSet<String>) -> Result<Vec<PluginUse>,
             p.units_kept_bytes += 1;
             continue;
         }
-        let (calls, unread) = callees(&c.program)?;
+        let (calls, unread) = callees(c.program())?;
         p.unread_statements += unread;
         for (callee, count) in calls {
             total_sites += count;

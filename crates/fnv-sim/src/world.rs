@@ -1044,7 +1044,7 @@ impl<'a> World<'a> {
         if base.and_then(|b| self.forms.sig(b)).as_ref() != Some(b"DOOR") {
             return id;
         }
-        placed.and_then(|p| p.teleport).map(|t| t.door).filter(|&d| self.own_lock_of(d).is_some()).unwrap_or(id)
+        placed.and_then(|p| p.teleport()).map(|t| t.door).filter(|&d| self.own_lock_of(d).is_some()).unwrap_or(id)
     }
 
     fn own_lock_of(&self, id: FormId) -> Option<LockState> {
@@ -1144,7 +1144,7 @@ impl<'a> World<'a> {
             // [hypothesis from the flag's name; a gate so flagged let the player drop through it, physics.md §4]
             open: self.default_open(id),
             extra: Extra {
-                condition: placed.and_then(|p| p.health),
+                condition: placed.and_then(|p| p.health()),
                 owner: placed.and_then(|p| p.owner),
                 equipped: false,
                 mods: 0,
@@ -3018,7 +3018,7 @@ impl<'a> World<'a> {
             let count = if scripted { t.count.min(1) } else { t.count };
             // A placed weapon's own ammo (XAMT, XAMC) comes with it the first time it is
             // taken by hand [hypothesis: the rounds in it; world-fields.md §1].
-            let ammo = (!scripted && !t.deleted()).then(|| self.placed.get(target).and_then(|p| p.ammo)).flatten();
+            let ammo = (!scripted && !t.deleted()).then(|| self.placed.get(target).and_then(|p| p.ammo())).flatten();
             self.inventory(actor)?.add_extra(t.base, count, t.extra);
             if let Some((a, n)) = ammo {
                 self.inventory(actor)?.add(a, n);
@@ -3059,7 +3059,7 @@ impl<'a> World<'a> {
         let outcome = match &base.data {
             BaseData::Item(_) => unreachable!("items are handled above"),
             BaseData::Container(_) => Outcome::OpenedContainer { container: target },
-            BaseData::Door(_) => match self.placed.get(target).and_then(|p| p.teleport) {
+            BaseData::Door(_) => match self.placed.get(target).and_then(|p| p.teleport()) {
                 Some(tp) => {
                     let door_cell = match self.placed.get(tp.door) {
                         Some(d) => d.cell,

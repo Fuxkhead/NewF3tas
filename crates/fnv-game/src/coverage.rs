@@ -107,7 +107,7 @@ impl Coverage {
         let block_name = |key: &str, i: usize| {
             units
                 .get(key)
-                .and_then(|u| u.program.blocks.get(i))
+                .and_then(|u| u.program().blocks.get(i))
                 .and_then(|b| data.table.block_name(b.event))
                 .unwrap_or("?")
                 .to_string()
@@ -386,7 +386,7 @@ pub fn stage_setters(data: &GameData) -> Setters {
     let mut out = Setters::default();
     for u in &data.units {
         let mut calls = StageCalls::new();
-        u.program.walk(&mut |st| stmt_calls(st, &mut calls));
+        u.program().walk(&mut |st| stmt_calls(st, &mut calls));
         if calls.is_empty() {
             continue;
         }
@@ -547,7 +547,7 @@ pub fn report(data: &GameData, logs: &[Json], untouched_max: usize) -> Result<Js
         if let Some(kind) = result_kind(&u.unit.owner) {
             // A result script field with no statement (most INFOs' and packages') is
             // nothing to run.
-            if u.program.top.is_empty() {
+            if u.program().top.is_empty() {
                 continue;
             }
             let e = results_total.entry(kind).or_default();
@@ -555,10 +555,10 @@ pub fn report(data: &GameData, logs: &[Json], untouched_max: usize) -> Result<Js
             e.1 += usize::from(r.results.contains(&key));
             continue;
         }
-        if !matches!(u.unit.owner, UnitOwner::Script { .. }) || u.program.blocks.is_empty() {
+        if !matches!(u.unit.owner, UnitOwner::Script { .. }) || u.program().blocks.is_empty() {
             continue;
         }
-        let n = u.program.blocks.len();
+        let n = u.program().blocks.len();
         let run = (0..n).filter(|i| r.blocks.contains(&(key.clone(), *i as u64))).count();
         blocks_total += n;
         blocks_run += run;

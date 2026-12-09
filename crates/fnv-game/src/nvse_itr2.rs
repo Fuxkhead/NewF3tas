@@ -1432,7 +1432,7 @@ impl Game<'_> {
             .iter()
             .filter(|(_, &cw)| cw == w)
             .flat_map(|(c, _)| placed.by_cell.get(c).into_iter().flatten().copied())
-            .filter(|&d| placed.get(d).is_some_and(|p| p.teleport.is_some()) || self.other.doors.contains_key(&d))
+            .filter(|&d| placed.get(d).is_some_and(|p| p.teleport().is_some()) || self.other.doors.contains_key(&d))
             .collect();
         out.sort();
         out.dedup();

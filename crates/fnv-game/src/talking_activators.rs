@@ -110,13 +110,18 @@ impl Game<'_> {
         let own = base_of(self, r).and_then(|b| self.data.script_of_base(b));
         let mut named: Option<FormId> = None;
         for c in &self.data.units {
+            // Only units that may call it, and without keeping their decodes
+            // (`Compiled::with_program`).
+            if !c.may_call(SET_TALKING_ACTIVATOR_ACTOR) {
+                continue;
+            }
             let is_own = own.is_some_and(|s| self.data.script(s).is_some_and(|o| std::ptr::eq(o, c)));
             let form = |i: fnv_script::ir::RefIndex| match c.unit.slot(i) {
                 Some(fnv_script::unit::RefSlot::Form(f)) => Some(FormId(f)),
                 _ => None,
             };
             let mut several = false;
-            c.program.walk(&mut |st| {
+            c.with_program(|p| p.walk(&mut |st| {
                 let fnv_script::ir::Stmt::Call { call } = st else { return };
                 if call.opcode != SET_TALKING_ACTIVATOR_ACTOR {
                     return;
@@ -139,7 +144,7 @@ impl Game<'_> {
                     Some(a) if a != actor => several = true,
                     _ => {}
                 }
-            });
+            }));
             if several {
                 return None;
             }

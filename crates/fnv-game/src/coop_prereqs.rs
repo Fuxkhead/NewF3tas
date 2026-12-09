@@ -184,7 +184,7 @@ pub fn compute(data: &GameData) -> Prereqs {
         started.clear();
         for u in [d.begin, d.end].into_iter().flatten() {
             if let Some(c) = data.units.get(u) {
-                starts(data, &c.unit, &c.program, &mut started);
+                starts(data, &c.unit, c.program(), &mut started);
             }
         }
         if started.is_empty() {

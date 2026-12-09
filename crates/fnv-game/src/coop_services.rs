@@ -67,7 +67,7 @@ pub struct Services {
 
 fn calls(data: &GameData, u: UnitId) -> BTreeMap<u16, u64> {
     let mut n = BTreeMap::new();
-    crate::intro::calls(&data.unit(u).program, &mut n);
+    crate::intro::calls(data.unit(u).program(), &mut n);
     n
 }
 

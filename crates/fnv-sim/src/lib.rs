@@ -28,6 +28,7 @@ pub mod leveled;
 pub mod refs;
 pub mod sample;
 pub mod settings;
+pub mod sigmap;
 pub mod world;
 pub mod zones;
 
@@ -35,4 +36,5 @@ pub use form::FormId;
 pub use forms::FormStore;
 pub use inventory::{Inventory, Pick};
 pub use refs::RefTable;
+pub use sigmap::{text_hash, EdidIndex, IdMap, SigMap};
 pub use world::{SimConfig, Snapshot, World};

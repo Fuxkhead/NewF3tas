@@ -453,7 +453,7 @@ fn move_to_targets(data: &GameData) -> BTreeMap<FormId, Vec<FormId>> {
     }
     let mut out = BTreeMap::new();
     for u in &data.units {
-        if let Ok(v) = serde_json::to_value(&u.program) {
+        if let Ok(v) = serde_json::to_value(&u.program()) {
             walk(&v, &u.unit, &mut out);
         }
     }

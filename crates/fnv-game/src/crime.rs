@@ -1011,7 +1011,11 @@ impl Game<'_> {
         let mut out = std::collections::BTreeSet::new();
         let mut unknown = false;
         for c in &self.data.units {
-            c.program.walk(&mut |st| {
+            // Without keeping every unit's decode (`Compiled::with_program`).
+            if !c.may_call(op) {
+                continue;
+            }
+            c.with_program(|p| p.walk(&mut |st| {
                 let fnv_script::ir::Stmt::Call { call } = st else { return };
                 if call.opcode != op {
                     return;
@@ -1025,7 +1029,7 @@ impl Game<'_> {
                     },
                     _ => unknown = true,
                 }
-            });
+            }));
         }
         (!unknown).then_some(out)
     }
@@ -1067,7 +1071,7 @@ impl Game<'_> {
     /// the player leaves it; any other door ends an earlier excuse (module notes).
     pub fn arrived_through(&mut self, door: FormId, cell: Option<FormId>) {
         self.note_player_door(door);
-        let no_alarm = self.world.placed.get(door).and_then(|p| p.teleport).is_some_and(|t| t.no_alarm);
+        let no_alarm = self.world.placed.get(door).and_then(|p| p.teleport()).is_some_and(|t| t.no_alarm);
         self.crimes.no_alarm_cell = cell.filter(|_| no_alarm);
         if let Some(cell) = self.crimes.no_alarm_cell {
             self.crimes.notes.push(Note::NoAlarm { door, cell });

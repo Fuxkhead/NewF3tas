@@ -62,7 +62,7 @@ impl Game<'_> {
     /// A map marker's flags as they stand: a script's, else the record's; `None` for a
     /// reference that is no map marker.
     pub fn marker_flags(&self, r: FormId) -> Option<u8> {
-        let m = self.world.placed.get(r).and_then(|p| p.map_marker)?;
+        let m = self.world.placed.get(r).and_then(|p| p.map_marker())?;
         Some(self.other.lutana.lu2.marker_flags.get(&r).copied().unwrap_or(m.flags))
     }
 
@@ -103,7 +103,7 @@ impl Game<'_> {
     ///   (`SetMapMarkerTravel 1` alone reads Vis=0/Trv=1; `SetMapMarkerTravel 0` on
     ///   `FNAM=3` reads Vis=1/Trv=0)].
     pub fn marker_travel(&self, r: FormId) -> bool {
-        let Some(m) = self.world.placed.get(r).and_then(|p| p.map_marker) else {
+        let Some(m) = self.world.placed.get(r).and_then(|p| p.map_marker()) else {
             return false;
         };
         if let Some(on) = self.marker_flag_override(r, MARKER_TRAVEL) {
@@ -123,13 +123,13 @@ impl Game<'_> {
 
     /// A map marker's type as it stands (the icon it shows).
     pub fn marker_kind(&self, r: FormId) -> Option<u8> {
-        let m = self.world.placed.get(r).and_then(|p| p.map_marker)?;
+        let m = self.world.placed.get(r).and_then(|p| p.map_marker())?;
         Some(self.other.lutana.lu2.marker_kind.get(&r).copied().unwrap_or(m.kind))
     }
 
     /// A station reference's radio data as it stands: a script's, else XRDO's.
     pub fn radio_data(&self, r: FormId) -> Option<fnv_sim::refs::RadioData> {
-        self.other.lutana.lu2.radio.get(&r).copied().or_else(|| self.world.placed.get(r).and_then(|p| p.radio))
+        self.other.lutana.lu2.radio.get(&r).copied().or_else(|| self.world.placed.get(r).and_then(|p| p.radio()))
     }
 
     /// Change a station's radio data, and the copy GetAvailableRadios reads

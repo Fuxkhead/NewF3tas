@@ -292,7 +292,7 @@ fn item_condition(g: &mut Game, r: FormId) -> (Option<FormId>, f32) {
         .world
         .peek(r)
         .and_then(|s| s.extra.condition)
-        .or_else(|| g.world.placed.get(r).and_then(|p| p.health))
+        .or_else(|| g.world.placed.get(r).and_then(|p| p.health()))
         .unwrap_or(1.0);
     (base, cond)
 }

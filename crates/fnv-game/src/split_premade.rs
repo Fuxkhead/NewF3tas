@@ -192,7 +192,7 @@ pub struct Outside {
 
 /// [`HOUSE_DOOR`]'s teleport in the load order, if it has the door.
 pub fn outside_doc_mitchells(refs: &RefTable) -> Option<Outside> {
-    let tp = refs.get(refs.by_edid(HOUSE_DOOR)?)?.teleport?;
+    let tp = refs.get(refs.by_edid(HOUSE_DOOR)?)?.teleport()?;
     let cell = refs.teleport_cell(&tp)?;
     Some(Outside { cell, world: refs.world_of(cell), pos: tp.pos, rot: tp.rot })
 }

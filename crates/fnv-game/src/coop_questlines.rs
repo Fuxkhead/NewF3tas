@@ -214,7 +214,7 @@ fn start_graph(data: &GameData) -> BTreeMap<FormId, BTreeSet<FormId>> {
     let mut out: BTreeMap<FormId, BTreeSet<FormId>> = BTreeMap::new();
     let scan = |owner: FormId, unit: Option<crate::data::UnitId>, out: &mut BTreeMap<FormId, BTreeSet<FormId>>| {
         if let Some(c) = unit.and_then(|u| data.units.get(u)) {
-            crate::coop_prereqs::starts(data, &c.unit, &c.program, out.entry(owner).or_default());
+            crate::coop_prereqs::starts(data, &c.unit, c.program(), out.entry(owner).or_default());
         }
     };
     for (q, def) in &data.quests {

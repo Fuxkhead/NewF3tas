@@ -169,7 +169,7 @@ fn door_models(lo: &LoadOrder, schema: &Schema, forms: &FormStore, refs: &RefTab
         }
         let e = placed.entry(p.base).or_default();
         e.refs += 1;
-        if p.teleport.is_some() {
+        if p.teleport().is_some() {
             e.teleport += 1;
         } else {
             e.in_cell += 1;
@@ -260,7 +260,7 @@ fn doors(ix: &fnv_world::WorldIndex, refs: &RefTable) -> Value {
     let mut pairs: BTreeMap<String, u64> = BTreeMap::new();
     let mut cross = Vec::new();
     for p in refs.refs.values() {
-        let Some(tp) = p.teleport else { continue };
+        let Some(tp) = p.teleport() else { continue };
         let to_cell = refs.teleport_cell(&tp);
         let (from_w, to_w) = (p.cell.and_then(|c| refs.world_of(c)), to_cell.and_then(|c| refs.world_of(c)));
         let kind = match (from_w, to_w, to_cell) {
@@ -287,7 +287,7 @@ fn doors(ix: &fnv_world::WorldIndex, refs: &RefTable) -> Value {
                 "to_cell_name": to_cell.and_then(cell_name),
                 "to_pos": tp.pos,
                 "to_rot": tp.rot,
-                "back": refs.get(tp.door).and_then(|d| d.teleport).is_some_and(|t| t.door == p.id),
+                "back": refs.get(tp.door).and_then(|d| d.teleport()).is_some_and(|t| t.door == p.id),
                 "lock": p.lock.map(|l| json!({"level": l.level, "key": l.key.map(|k| k.to_string())})),
             }));
         }
@@ -459,11 +459,11 @@ fn forms_report(lo: &LoadOrder, forms: &FormStore, refs: &RefTable) -> Value {
             };
             bump(&mut pgre, class);
         }
-        if let Some(t) = r.teleport {
+        if let Some(t) = r.teleport() {
             let class = match refs.get(t.door) {
                 None => "destination missing".to_string(),
                 Some(d) if forms.sig(d.base) != Some(*b"DOOR") => "destination not a door".into(),
-                Some(d) => match d.teleport {
+                Some(d) => match d.teleport() {
                     Some(back) if back.door == r.id => "reciprocal".into(),
                     Some(_) => "destination teleports elsewhere".into(),
                     None => "destination has no teleport".into(),

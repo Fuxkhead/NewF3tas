@@ -2910,7 +2910,7 @@ impl Ai {
         // [hypothesis, #2716] An already-open in-place door is no barrier, even with
         // a cached or fresh script refusal (navmesh.md; observer check 206). [design]
         // Ask first to preserve crossing events and use live state after the script.
-        let in_place = game.world.placed.get(FormId(door)).is_some_and(|r| r.teleport.is_none());
+        let in_place = game.world.placed.get(FormId(door)).is_some_and(|r| r.teleport().is_none());
         let open_in_place = in_place && game.world.get(FormId(door)).is_ok_and(|s| s.open);
         // [design, #2716] SetOpenState can close a door without changing its lock
         // (`Game::set_ref_open`). A path planned while open grants no permission to
@@ -3724,7 +3724,7 @@ impl Ai {
             game.patrol_point_reached(actor, point);
             // The point's idle time is waited out before the next one [documented: GECK
             // wiki, Idle Markers "Patrol Data: Idle Time"].
-            let idle = game.world.placed.get(point).and_then(|p| p.patrol_idle).filter(|s| *s > 0.0);
+            let idle = game.world.placed.get(point).and_then(|p| p.patrol_idle()).filter(|s| *s > 0.0);
             if let Some(seconds) = idle {
                 let a = self.agents.get_mut(&actor).expect("listed");
                 a.activity = Activity::There;

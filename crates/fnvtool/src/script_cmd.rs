@@ -891,7 +891,7 @@ fn coverage(l: &Loaded, lo: &LoadOrder<'_>, schema: &Schema, fjson: &Value) -> V
     let intro = fnv_game::intro::intro(&data, &refs);
     let mut icalls: BTreeMap<u16, u64> = BTreeMap::new();
     for &u in &intro.units {
-        fnv_game::intro::calls(&data.unit(u).program, &mut icalls);
+        fnv_game::intro::calls(&data.unit(u).program(), &mut icalls);
     }
     let mut iconds: BTreeMap<u16, u64> = BTreeMap::new();
     for c in &intro.conditions {
@@ -944,7 +944,7 @@ fn uses(l: &Loaded, lo: &LoadOrder<'_>, schema: &Schema, fjson: &Value) -> Value
             let scope = fnv_game::intro::quest_scope(&data, &refs, vec![q.form]);
             let mut calls: BTreeMap<u16, u64> = BTreeMap::new();
             for &u in &scope.units {
-                fnv_game::intro::calls(&data.unit(u).program, &mut calls);
+                fnv_game::intro::calls(&data.unit(u).program(), &mut calls);
             }
             let mut conds: BTreeMap<u16, u64> = BTreeMap::new();
             for c in &scope.conditions {

@@ -130,7 +130,7 @@ impl Game<'_> {
             // `Begin OnActivate player`: the block is not for this actor.
             (false, _) => (DoorAnswer::NoBlock, ASKED_SECONDS),
             (true, true) => (DoorAnswer::Let, ASKED_SECONDS),
-            (true, false) if self.world.placed.get(door).is_some_and(|p| p.teleport.is_some()) => (DoorAnswer::LoadDoor, ASKED_SECONDS),
+            (true, false) if self.world.placed.get(door).is_some_and(|p| p.teleport().is_some()) => (DoorAnswer::LoadDoor, ASKED_SECONDS),
             (true, false) => (DoorAnswer::Refused, REFUSED_SECONDS),
         };
         let base = crate::functions::base_of(self, door).map(|b| self.data.name(b)).unwrap_or_default();

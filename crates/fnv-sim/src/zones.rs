@@ -133,7 +133,7 @@ impl World<'_> {
     pub fn ref_own_zone(&self, r: FormId) -> Option<FormId> {
         match self.zone_session.ref_zones.get(&r) {
             Some(&z) => z,
-            None => self.placed.get(r).and_then(|p| p.encounter_zone),
+            None => self.placed.get(r).and_then(|p| p.encounter_zone()),
         }
     }
 
@@ -226,7 +226,7 @@ impl World<'_> {
                 .unwrap_or_else(|| level_on_entry(&self.effective_zone_def(z).unwrap_or_default(), player_level)),
             None => player_level.max(1),
         };
-        modified_by(base, self.placed.get(r).and_then(|p| p.level_modifier), |name| self.setting_f32(name))
+        modified_by(base, self.placed.get(r).and_then(|p| p.level_modifier()), |name| self.setting_f32(name))
     }
 
     /// The level `r` reads leveled lists at: [`World::level_at_with_zone_lock`] using this
