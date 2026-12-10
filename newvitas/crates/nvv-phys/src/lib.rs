@@ -444,6 +444,9 @@ pub struct Character {
     step_lift: StepLift,
     /// The player's scale (SetScale), for the eye's height; 1 for a grown-up.
     pub scale: f32,
+    /// How long it has hung still off the ground (wedged in rubble's steep faces, which
+    /// hold it but are no ground to jump from), seconds.
+    wedged: f32,
 }
 
 /// Water depths from NVForever's character controller. The separate wading threshold
@@ -505,6 +508,11 @@ pub const BACK_FRACTION: f32 = 272.8 / 344.0;
 pub const SNEAK_FRACTION: f32 = 197.7 / 344.0;
 /// 9.8 m/s² at ~70 game units a metre.
 pub const GRAVITY: f32 = 686.0;
+/// How long hanging still off the ground counts as standing, for a jump (seconds).
+const WEDGED_JUMP: f32 = 0.25;
+/// How far above a jump from inside collision may look for room (game units).
+const CLIMB_OUT: f32 = 160.0;
+
 /// Take-off speed for a ~64-unit jump.
 pub const JUMP_SPEED: f32 = 296.0;
 /// Down slopes and steps up to this are followed without leaving the ground.
@@ -645,7 +653,7 @@ fn walled_in(feet: Vec3, tris: &[[Vec3; 3]]) -> bool {
 
 impl Character {
     pub fn new(feet: Vec3) -> Character {
-        Character { pos: feet, vel: Vec3::ZERO, on_ground: false, swimming: false, step_lift: StepLift::default(), scale: 1.0 }
+        Character { pos: feet, vel: Vec3::ZERO, on_ground: false, swimming: false, step_lift: StepLift::default(), scale: 1.0, wedged: 0.0 }
     }
 
     /// The eye: [`EYE`] above the feet at the player's scale (SetScale: Fallout 3's Vault
@@ -713,9 +721,23 @@ impl Character {
         } else {
             self.vel.x = want.x;
             self.vel.y = want.y;
-            if self.on_ground && jump {
+            // Wedged still counts as standing: one held in rubble's steep faces jumps too
+            // (Taft Tunnel's rubble kept the player where TRIANGLE did nothing, 2026-12-11).
+            if (self.on_ground || self.wedged > WEDGED_JUMP) && jump {
+                // Inside the rubble's shape (its collision is not its look): the jump
+                // takes it up to the first place above where it fits, as a climb out.
+                let reach = Vec3::new(RADIUS + 8.0, RADIUS + 8.0, 0.0);
+                let tris = world.gather(self.pos - reach - Vec3::Z * 8.0, self.pos + reach + Vec3::Z * (HEIGHT + CLIMB_OUT + 8.0));
+                if penetrates(self.pos, &tris) {
+                    let free = (1..=(CLIMB_OUT / 8.0) as usize).map(|i| self.pos + Vec3::Z * (i as f32 * 8.0)).find(|p| !penetrates(*p, &tris) && !walled_in(*p, &tris));
+                    if let Some(p) = free {
+                        self.pos = p;
+                    }
+                }
+                world.scratch = tris;
                 self.vel.z = JUMP_SPEED;
                 self.on_ground = false;
+                self.wedged = 0.0;
             }
             self.vel.z -= GRAVITY * dt;
         }
@@ -793,6 +815,12 @@ impl Character {
             self.on_ground = was_on_ground;
         }
         self.step_lift.update(self.pos - before, !self.swimming && was_on_ground && self.on_ground, dt);
+        // Off the ground yet not falling (held by steep faces): wedged.
+        if !self.on_ground && !self.swimming && (self.pos.z - before.z).abs() < 0.5 {
+            self.wedged += dt;
+        } else {
+            self.wedged = 0.0;
+        }
         world.scratch = tris;
         info
     }
