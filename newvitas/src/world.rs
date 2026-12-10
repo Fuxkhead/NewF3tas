@@ -8469,27 +8469,36 @@ impl World {
     /// touches first: its body a standing capsule from its feet to its height (its model's
     /// bounds), as wide as a quarter of them [design: the original picks the actor's
     /// collision; NVForever physics.md].
-    fn picked_npc(&self, a: &nvv_render::actors::ActorSet, talkers: &std::collections::HashSet<u32>) -> Option<usize> {
+    /// Every NPC the view ray hits, nearest first: one standing inside another (put on
+    /// the same marker) is still reached when the nearer has nothing to say
+    /// (`World::find_npc`).
+    fn picked_npcs(&self, a: &nvv_render::actors::ActorSet, talkers: &std::collections::HashSet<u32>) -> Vec<usize> {
         let (eye, dir) = self.view_ray();
         let here = self.here();
-        self.nearby
+        // A script that takes the player's movement (DisablePlayerControls) usually has
+        // someone come up to talk; who stands a few steps off can be talked to from where
+        // the player is held. Doctor Li's force greet at the Citadel did not come and the
+        // player, 210 units from her, could neither walk nor talk (MQ06, 2026-12-11).
+        let reach = if self.controls_off[0] { LOCKED_TALK_REACH } else { PICK_REACH };
+        let mut hits = self.nearby
             .actors
             .iter()
             .copied()
             .filter(|&i| i < a.placed.len())
             .filter(|&i| {
                 let (p, s) = (&a.placed[i], &a.states[i]);
-                p.place == here && !s.dead && p.aggression == 0 && talkers.contains(&p.form_id) && !a.hidden.contains(&i) && (s.pos - eye).length() < PICK_REACH + 300.0
+                p.place == here && !s.dead && p.aggression == 0 && talkers.contains(&p.form_id) && !a.hidden.contains(&i) && (s.pos - eye).length() < reach + 300.0
             })
             .filter_map(|i| {
                 let feet = a.states[i].pos;
                 let (c, r) = a.bounds(i).unwrap_or((feet + Vec3::Z * 64.0, 80.0));
                 let height = (2.0 * (c.z - feet.z)).clamp(50.0, 300.0);
                 let radius = (r * 0.25).clamp(16.0, 55.0);
-                pick_capsule(eye, dir, feet + Vec3::Z * 10.0, feet + Vec3::Z * (height - 10.0).max(20.0), radius, PICK_REACH).map(|t| (i, t))
+                pick_capsule(eye, dir, feet + Vec3::Z * 10.0, feet + Vec3::Z * (height - 10.0).max(20.0), radius, reach).map(|t| (i, t))
             })
-            .min_by(|x, y| x.1.total_cmp(&y.1))
-            .map(|(i, _)| i)
+            .collect::<Vec<(usize, f32)>>();
+        hits.sort_by(|x, y| x.1.total_cmp(&y.1));
+        hits.into_iter().map(|(i, _)| i).collect()
     }
 
     /// The name New Vitas shows for a reference (a placed NPC's), else empty.
@@ -8520,17 +8529,24 @@ impl World {
                         self.everyone_trimmed = self.combat.arms.hostile.len();
                     }
                     let _ = dir;
-                    self.picked_npc(&a, &self.everyone).map(|i| (i, a.placed[i].form_id))
+                    self.picked_npcs(&a, &self.everyone).into_iter().map(|i| (i, a.placed[i].form_id)).collect()
                 } else {
-                    self.picked_npc(&a, &self.talkers).map(|i| (i, a.placed[i].form_id))
+                    self.picked_npcs(&a, &self.talkers).into_iter().map(|i| (i, a.placed[i].form_id)).collect()
                 }
             }
-            _ => None,
+            _ => Vec::new(),
         };
         // With NVForever: only an NPC with a greeting now (asked again after 4 s), or one with
-        // a cooked conversation.
+        // a cooked conversation; the nearest such along the view ray.
         let now = self.seconds;
-        let near = near.filter(|&(_, r)| {
+        // One whose package is to talk to the player goes first (Doctor Li put inside
+        // Elder Lyons at the Citadel, her force greet owed: MQ06, 2026-12-11).
+        let mut near = near;
+        if let Some(k) = near.iter().position(|&(_, r)| self.game.greets_player_by_package(r)) {
+            let first = near.remove(k);
+            near.insert(0, first);
+        }
+        let near = near.into_iter().find(|&(_, r)| {
             if !self.game.running() || self.talkers.contains(&r) {
                 return true;
             }
@@ -18342,6 +18358,9 @@ struct Held {
 }
 
 use nvv_game::pick::{capsule as pick_capsule, PICK_REACH};
+
+/// How far an NPC can be talked to while a script holds the player still (`World::picked_npc`).
+const LOCKED_TALK_REACH: f32 = 450.0;
 
 /// The near lists' reach: actors within this of the player (the would-attack checks, the
 /// triggers' actors, talking, searching, looking), refreshed this often; objects

@@ -20,6 +20,9 @@ use std::collections::{BTreeSet, HashMap};
 use std::io::{Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 
+/// How far apart actors put at the end of a trip stand (`GameAi::area`'s far-off trips), game units.
+const ARRIVAL_ROOM: f32 = 72.0;
+
 type Key = (u32, i32, i32, u32);
 type Piece = Vec<(NavMeshRecord, Option<u32>, Option<Space>)>;
 type Doors = (Vec<(u32, u32, [f32; 3], f32, Space)>, Vec<(u32, [f32; 3])>, Vec<(u32, fnv_nav::graph::DoorLock)>, Vec<u32>);
@@ -527,9 +530,37 @@ impl GameAi {
         if far_sent > 0 {
             crate::info!("NPC AI: {far_sent} actor(s) on a trip here from far off put where they were going");
         }
+        // Not on top of someone already standing there: the package's place is a marker,
+        // often one another actor's package names too, and the original's walker stops
+        // short of it, inside the location's radius. Doctor Li's trip to the Citadel
+        // (MQ06LiToCitadelBailey) ends at the Bailey marker Elder Lyons is moved to: put
+        // on it, she stood inside him, his body in front of hers, and could not be
+        // talked to (2026-12-11).
+        let mut taken: Vec<[f32; 3]> = Vec::new();
         for (a, cell, pos, heading) in sent {
-            crate::info!("NPC AI: {} reaches the end of its trip ({:08X}) while out of sight", g.data.name(a), a.0);
-            let _ = g.set_actor_place(a, cell, pos, heading);
+            let space_of = |c: Option<FormId>| c.map(|c| g.world.placed.world_of(c).unwrap_or(c));
+            let here_space = space_of(cell);
+            let others: Vec<[f32; 3]> = g
+                .extra
+                .keys()
+                .filter(|&&o| o != a && g.present(o) && !g.is_dead(o))
+                .filter_map(|&o| g.world.peek(o).filter(|st| space_of(st.cell) == here_space).map(|st| st.pos))
+                .chain(taken.iter().copied())
+                .collect();
+            let crowded = |p: [f32; 3]| others.iter().any(|o| (o[0] - p[0]).hypot(o[1] - p[1]) < ARRIVAL_ROOM && (o[2] - p[2]).abs() < 128.0);
+            let mut at = pos;
+            if crowded(pos) {
+                // Towards the player first (open ground the player stands on), then round.
+                let player = g.world.peek(FormId::PLAYER_REF).filter(|st| space_of(st.cell) == here_space).map(|st| st.pos);
+                let first = player.map_or(0.0, |p| (p[1] - pos[1]).atan2(p[0] - pos[0]));
+                let step = ARRIVAL_ROOM * 1.25;
+                if let Some(p) = (0..8).map(|k| first + k as f32 * std::f32::consts::FRAC_PI_4).map(|h| [pos[0] + step * h.cos(), pos[1] + step * h.sin(), pos[2]]).find(|p| !crowded(*p)) {
+                    at = p;
+                }
+            }
+            taken.push(at);
+            crate::info!("NPC AI: {} reaches the end of its trip ({:08X}) while out of sight{}", g.data.name(a), a.0, if at != pos { ", beside who stands there" } else { "" });
+            let _ = g.set_actor_place(a, cell, at, heading);
         }
         for a in &gone {
             self.ai.agents.remove(a);
@@ -599,7 +630,7 @@ impl GameAi {
         ))
     }
 
-    /// Extend the graph towards fixed travel markers just outside the loaded grid.
+        /// Extend the graph towards fixed travel markers just outside the loaded grid.
     /// A missing piece would otherwise make the rules block the package for an hour.
     fn plan_travel(&mut self, g: &fnv_game::Game<'static>) {
         let Some(Area::Ext(world, cx, cy)) = self.area else { return };
@@ -706,6 +737,26 @@ impl GameAi {
             if g.furniture_use(id).map(|u| u.reference) != using {
                 g.set_furniture_use(id, using.map(|f| fnv_game::game::FurnitureUse { reference: f, marker_id: 0, state: 3 }));
             }
+        }
+        // What a Dialogue package does, and why a package is set aside, in the log: a
+        // force greet that never came left the player locked in the Citadel courtyard
+        // with nothing to say why (MQ06, Doctor Li, 2026-12-11).
+        for e in &self.ai.events {
+            use fnv_ai::AiEvent as E;
+            let talks = self.ai.agents.get(&e.actor).is_some_and(|a| a.talk.is_some());
+            let what = match &e.event {
+                E::Talk { package, target, line, away, .. } => format!("talks to {:08X} ({:08X}, line {:08X}, {away:.0} away)", target.0, package.0, line.0),
+                E::TalkUnseen { package, target, away } => format!("would talk to {:08X} ({:08X}, {away:.0} away) but something solid is between them", target.0, package.0),
+                E::NoTalk { package, why } => format!("does not talk ({:08X}): {why}", package.0),
+                E::TalkOver { package } => format!("is done talking ({:08X})", package.0),
+                E::Unreachable { package, why } => format!("sets {:08X} aside: {why}", package.0),
+                E::NotCarriedOut { package, why } => format!("does not carry out {:08X}: {why}", package.0),
+                E::Approach { package, target, away, .. } => format!("goes up to {:08X} to talk ({:08X}, {} away)", target.0, package.0, away.map_or("?".into(), |d| format!("{d:.0}"))),
+                E::LeadsPlayer { package, away, .. } => format!("walks the player into its trigger ({:08X}, {away:.0} away)", package.0),
+                E::Arrived { package, .. } if talks => format!("is at its Dialogue package's wait place ({:08X})", package.0),
+                _ => continue,
+            };
+            crate::info!("NPC AI: {} {what}", g.data.name(e.actor));
         }
         self.ai.events.clear();
         lines

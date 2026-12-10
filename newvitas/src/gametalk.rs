@@ -427,6 +427,15 @@ impl GameLayer {
     /// Diagnostic: `r`'s current AI package (its type, whether it carries Dialogue data,
     /// and how many conditions gate it), for tracing a scripted scene against a nearby
     /// actor's independent hostility (a package racing a forced greet, 2026-12-10).
+    /// Whether `r`'s current package is a Dialogue package that talks to the player (a
+    /// force greet still to come): of two NPCs standing in one another, the one the
+    /// player is picked to talk to (`World::find_npc`).
+    pub fn greets_player_by_package(&self, r: u32) -> bool {
+        let GameLayer::Running(g, ..) = self else { return false };
+        let Some(p) = g.extra.get(&FormId(r)).and_then(|e| e.current_package) else { return false };
+        g.package_def(&p).is_some_and(|d| d.ty == fnv_game::package::PackageType::Dialogue && matches!(d.target.map(|t| t.kind), Some(fnv_game::package::TargetKind::Reference(Some(t))) if t == FormId::PLAYER_REF))
+    }
+
     pub fn package_debug(&mut self, r: u32) -> Option<String> {
         let GameLayer::Running(g, ..) = self else { return None };
         let p = g.current_package(FormId(r))?;
