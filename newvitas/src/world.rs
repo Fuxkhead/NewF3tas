@@ -16750,11 +16750,27 @@ impl World {
             let ahead = dir.dot(to);
             ahead > 0.0 && (to - dir * ahead).length() < NPC_DOOR_SIDE
         });
+        // Or a door its walk goes through (the AI's path names it): a door's reference may sit
+        // off the doorway (Project Purity's bulkheads), and one never asked was never
+        // refused by its script, so the AI kept walking Colonel Autumn through the shut
+        // bulkhead (PPBulkhead01Script keeps it closed to all but its airlock control,
+        // 2026-12-11). Refused, it is closed to the actor's paths (`fnv_game::npc_doors`).
+        let gai = &self.gai;
+        let on_path = |r: u32, door: u32| {
+            gai.as_ref()
+                .and_then(|g| g.ai.agents.get(&fnv_sim::FormId(r)))
+                .and_then(|a| a.walker.follower.as_ref())
+                .is_some_and(|f| f.through_doors(&[door]))
+        };
         // Farther ahead the faster one comes (its speed over 0.6 s more): a guard running at
         // a door was through it before it swung open at 150 units (2026-12-06).
         let reach = |r: u32, p: Vec3| REACH + last.get(&r).map_or(0.0, |&q| (p - q).truncate().length() / step.max(0.05) * 0.6).min(400.0);
         for &(door, at) in &doors {
-            let near: Vec<u32> = walkers.iter().filter(|(r, p)| flat(*p, at) < reach(*r, *p) && (p.z - at.z).abs() < 120.0 && coming(*r, *p, at)).map(|w| w.0).collect();
+            let near: Vec<u32> = walkers
+                .iter()
+                .filter(|(r, p)| (flat(*p, at) < reach(*r, *p) && (p.z - at.z).abs() < 120.0 && coming(*r, *p, at)) || (flat(*p, at) < reach(*r, *p) + 200.0 && on_path(*r, door)))
+                .map(|w| w.0)
+                .collect();
             if self.npc_opened.contains_key(&door) {
                 continue;
             }
