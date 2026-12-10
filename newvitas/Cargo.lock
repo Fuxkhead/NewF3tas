@@ -804,6 +804,7 @@ version = "0.9.0"
 dependencies = [
  "fnv-bsa",
  "fnv-snap",
+ "fnv-util",
  "thiserror 2.0.21",
  "tracing",
 ]

@@ -160,6 +160,8 @@ pub struct World {
     /// Where each door of `interiors` is picked (`World::door_picks`): its reference, or for
     /// a door whose model hangs far off its reference, the spot in front of it.
     door_pick: Vec<Vec3>,
+    /// Weapons held by actors fighting each other, not yet read (`World::register_npc_weapon`).
+    rival_arms: Vec<u32>,
     /// The Mojave's climate (sunrise, sunset, weathers) kept while another worldspace's is
     /// in use.
     mojave_climate: Option<((f32, f32), (f32, f32), Vec<nvv_cooked::sky::Choice>)>,
@@ -1580,6 +1582,7 @@ pub fn load() -> Option<World> {
         mojave_climate: None,
         interiors,
         door_pick: Vec::new(),
+        rival_arms: Vec::new(),
         world: start_world,
         worlds: nvv_cooked::worlds::load(Path::new(config::cooked_dir())),
         inside: None,
@@ -5537,6 +5540,12 @@ impl World {
         if !self.game.running() {
             return;
         }
+        // The weapons actors fighting each other hold that were not read yet.
+        for w in std::mem::take(&mut self.rival_arms) {
+            if !self.register_npc_weapon(w) {
+                crate::info!("NPC fight: weapon {w:08X} could not be read; its holder fights up close");
+            }
+        }
         if self.ai_index.is_empty() {
             if let Some(a) = &self.actors {
                 self.ai_index = a.borrow().placed.iter().enumerate().map(|(i, p)| (p.form_id, i)).collect();
@@ -5720,12 +5729,21 @@ impl World {
                     let weapon = match old.get(&id.0) {
                         Some(&(_, w)) => w,
                         None => {
+                            // Its weapon in hand, known to the fight or not yet: one not yet
+                            // read is read before the next round (`World::rival_arms`).
+                            // Colonel Autumn, told to StartCombat Janice Kaplinski in MQ05,
+                            // went at her bare-handed with his laser pistol unread, never
+                            // reached her, and the scene that kills Dad never went on
+                            // (2026-12-11).
                             let w = g
                                 .world
                                 .peek(id)
                                 .and_then(|s| s.inventory.as_ref())
-                                .and_then(|inv| inv.equipped().into_iter().find(|w| self.combat.arms.guns.contains_key(&w.0) || self.combat.arms.attacks.contains_key(&w.0)))
+                                .and_then(|inv| inv.equipped().into_iter().find(|w| self.combat.arms.guns.contains_key(&w.0) || self.combat.arms.attacks.contains_key(&w.0) || g.data.sig(*w).as_ref() == Some(b"WEAP")))
                                 .map(|w| w.0);
+                            if let Some(w) = w.filter(|w| !self.combat.arms.guns.contains_key(w) && !self.combat.arms.attacks.contains_key(w)) {
+                                self.rival_arms.push(w);
+                            }
                             crate::info!("NPC fight: {} fights {} (NVForever), {}", a.placed[i].name, a.placed[j].name, if w.is_some() { "armed" } else { "up close" });
                             w
                         }

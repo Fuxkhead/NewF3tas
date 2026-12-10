@@ -666,7 +666,27 @@ impl GameAi {
         } else {
             Vec::new()
         };
+        // Actors talking with each other stand where they are until the talk is over, as the
+        // original keeps them (NVForever's engine: the residents hold a conversation's
+        // actors in place, unless a script started it with allowMovement). Colonel Autumn's
+        // MQ05AutumnInterrogateDad (Once Per Day) was over once the talk began: he took
+        // his base Wander and walked about the rotunda, through its shut bulkhead, while
+        // he and Dad talked (2026-12-11).
+        let talking: Vec<(FormId, [f32; 3], f32)> = self
+            .ai
+            .agents
+            .iter()
+            .filter(|(id, _)| !self.held.contains_key(&id.0) && g.in_actor_conversation(**id) && !g.conversation_moves(**id))
+            .map(|(id, a)| (*id, a.walker.feet, a.walker.heading))
+            .collect();
         self.ai.update(g, &self.nav, dt);
+        for (id, feet, heading) in talking {
+            if let Some(a) = self.ai.agents.get_mut(&id) {
+                a.walker.feet = feet;
+                a.walker.heading = heading;
+                a.walker.moving = false;
+            }
+        }
         for (r, (feet, heading)) in &self.held {
             if let Some(a) = self.ai.agents.get_mut(&FormId(*r)) {
                 a.walker.feet = *feet;
