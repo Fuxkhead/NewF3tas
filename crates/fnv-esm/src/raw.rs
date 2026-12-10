@@ -185,6 +185,7 @@ impl Record {
     /// Uncompressed payload plus the zlib trailer status (`Verified` for
     /// uncompressed records).
     pub fn payload_checked(&self) -> Result<(Cow<'_, [u8]>, fnv_inflate::Trailer), EsmError> {
+        fnv_util::reads::record(&self.header.sig);
         if !self.is_compressed() {
             return Ok((Cow::Borrowed(&self.raw), fnv_inflate::Trailer::Verified));
         }

@@ -437,7 +437,7 @@ pub fn registry() -> &'static [(u16, &'static str, Kind)] {
             (0x123B, "AddReputationExact", Impl(reputation::add_reputation_exact)),
             (0x123E, "GetReputationPct", Impl(reputation::get_reputation_pct)),
             // Condition functions no shipped data calls, for mods' CTDAs and scripts
-            // (conditions_rest.rs, PARITY_TRACKER.md §2).
+            // (conditions_rest.rs).
             (0x1084, "GetPCInFaction", Impl(conditions_rest::get_pc_in_faction)),
             (0x1081, "GetPCIsClass", Impl(conditions_rest::get_pc_is_class)),
             (0x1085, "SameFactionAsPC", Impl(conditions_rest::same_faction_as_pc)),
@@ -548,9 +548,6 @@ pub fn registry() -> &'static [(u16, &'static str, Kind)] {
             // Time and numbers.
             (0x10AA, "GetDayOfWeek", Impl(misc::get_day_of_week)),
             (0x121F, "Sqrt", Impl(misc::sqrt)),
-            (0x121C, "Sin", Impl(misc::sin)),
-            (0x121D, "Cos", Impl(misc::cos)),
-            (0x121E, "Tan", Impl(misc::tan)),
             (0x120C, "IsWin32", Impl(misc::one)),
             // Gore is on, the game's default [decision].
             (0x1226, "IsGoreDisabled", Impl(misc::zero)),

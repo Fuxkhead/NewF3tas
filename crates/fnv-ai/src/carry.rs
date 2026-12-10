@@ -56,6 +56,12 @@ pub struct AiConfig {
     /// Test aid: every Find package allows buying (`crate::errand`; the engine's
     /// `NVF_PLAY_TEST_FIND_BUYING`), as no shipped Find package has the flag. Off in play.
     pub find_buying: bool,
+    /// Walks planned (path searches) in one update at most; the rest wait for the next
+    /// updates in the order they came ([`Ai::plan`]). 0: no limit (the default). A
+    /// handheld sets a few: many actors taking up new packages at once (an area entered,
+    /// the hour changing) planned all their walks in one frame, up to 87 ms on the PS Vita
+    /// [design; New Vitas device log 2026-12-04].
+    pub max_plans_per_update: usize,
 }
 
 /// An actor without a package walks back to where it was placed from at most this far,
@@ -218,7 +224,7 @@ pub fn drawn_walk_share(game: &Game, actor: FormId) -> f32 {
 
 impl Default for AiConfig {
     fn default() -> Self {
-        AiConfig { walk_speed: NPC_WALK, run_speed: NPC_RUN, arrive: 32.0, retry_hours: 1.0, params: PathParams::default(), keep_apart: true, chats_anywhere: false, find_buying: false }
+        AiConfig { walk_speed: NPC_WALK, run_speed: NPC_RUN, arrive: 32.0, retry_hours: 1.0, params: PathParams::default(), keep_apart: true, chats_anywhere: false, find_buying: false, max_plans_per_update: 0 }
     }
 }
 
@@ -755,6 +761,10 @@ pub struct Ai {
     pub(crate) low: BTreeMap<FormId, Option<f32>>,
     /// Updates given to actors out of the high process, and changes of level.
     pub process_stats: crate::process::ProcessStats,
+    /// Path searches this update may still make ([`AiConfig::max_plans_per_update`]), and
+    /// the walks over it waiting their turn: actor, package, place, patrol point.
+    plans_left: usize,
+    deferred_plans: Vec<(FormId, FormId, Place, Option<FormId>)>,
     /// Of the actors out of the high process, those in the original's Low level (cells
     /// neither loaded nor buffered): updated every [`crate::process::FAR_PROCESS_SECONDS`]
     /// instead of [`crate::process::LOW_PROCESS_SECONDS`] ([`crate::process`]).
@@ -985,7 +995,7 @@ fn hdist(a: [f32; 3], b: [f32; 3]) -> f32 {
 
 impl Ai {
     pub fn new(cfg: AiConfig) -> Ai {
-        Ai { cfg, agents: BTreeMap::new(), events: Vec::new(), taken: BTreeMap::new(), furniture: Default::default(), social: Default::default(), low: BTreeMap::new(), process_stats: Default::default(), far: Default::default(), coming: Default::default(), loaded: None, speeds: BTreeMap::new(), paces: BTreeMap::new(), applied_switches: None, applied_locks: None, withheld_locks: Vec::new(), applied_obstacles: None, applied_presence: None, presence_index: None, closing_doors: Vec::new(), locked_doors: Vec::new(), unseen_greets: Default::default(), lead_progress: BTreeMap::new(), talk_ended: BTreeMap::new(), restrained: Default::default(), woken: Default::default(), columns: BTreeMap::new(), script_moved: BTreeMap::new(), restored: BTreeMap::new(), stalled: BTreeMap::new() }
+        Ai { cfg, agents: BTreeMap::new(), events: Vec::new(), taken: BTreeMap::new(), furniture: Default::default(), social: Default::default(), low: BTreeMap::new(), process_stats: Default::default(), far: Default::default(), coming: Default::default(), loaded: None, speeds: BTreeMap::new(), paces: BTreeMap::new(), applied_switches: None, applied_locks: None, withheld_locks: Vec::new(), applied_obstacles: None, applied_presence: None, presence_index: None, closing_doors: Vec::new(), locked_doors: Vec::new(), unseen_greets: Default::default(), lead_progress: BTreeMap::new(), talk_ended: BTreeMap::new(), restrained: Default::default(), woken: Default::default(), columns: BTreeMap::new(), script_moved: BTreeMap::new(), restored: BTreeMap::new(), stalled: BTreeMap::new(), plans_left: usize::MAX, deferred_plans: Vec::new() }
     }
 
     /// Give the AI what the assets say about furniture and skeletons ([`crate::furniture`]),
@@ -1847,6 +1857,15 @@ impl Ai {
         let unwalked: Vec<FormId> = game.walk_up_greets.keys().copied().filter(|a| !self.agents.contains_key(a) && !game.walk_up_far(*a)).collect();
         for a in unwalked {
             game.walk_up_arrived(a);
+        }
+        // This update's path searches: no limit while time passes in a menu; else the
+        // walks left waiting come first, as long as they still hold (same package).
+        self.plans_left = if quiet || self.cfg.max_plans_per_update == 0 { usize::MAX } else { self.cfg.max_plans_per_update };
+        let waiting = std::mem::take(&mut self.deferred_plans);
+        for (actor, package, to, point) in waiting {
+            if self.agents.get(&actor).is_some_and(|a| a.package == Some(package)) && game.present(actor) {
+                self.plan(game, nav, actor, package, to, point);
+            }
         }
         let actors: Vec<FormId> = self.agents.keys().copied().filter(|a| self.low.get(a).is_none_or(|owed| quiet && owed.is_some())).collect();
         for actor in actors {
@@ -3231,6 +3250,15 @@ impl Ai {
 
     /// Plan a walk to `to`; without a way there the package is set aside.
     pub(crate) fn plan(&mut self, game: &mut Game, nav: &NavGraph, actor: FormId, package: FormId, to: Place, patrol_point: Option<FormId>) {
+        // Over this update's path searches: planned in a later update, the actor keeps
+        // what it does meanwhile; a newer walk of the same actor replaces a waiting one.
+        if self.plans_left == 0 {
+            self.deferred_plans.retain(|d| d.0 != actor);
+            self.deferred_plans.push((actor, package, to, patrol_point));
+            self.process_stats.plans_deferred += 1;
+            return;
+        }
+        self.plans_left -= 1;
         // Pretend In Combat: it goes as in a fight, running [our choice; documented: the
         // actor "move[s] from cover point to cover point", Combat Package Flags, which
         // is not built].

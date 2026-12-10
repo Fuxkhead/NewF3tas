@@ -613,7 +613,7 @@ HasFriendDisposition, GetFatiguePercentage, GetTimeDead, GetLastHitCritical (all
 `Impl`) and GetVampire (`NoOp`). SameSexAsPC (0x1087, condition index 135) followed in #3787,
 seen in one player's modded game (25 calls).
 
-2026-12-02 (`PARITY_TRACKER.md`, local branch `vita-probe`): ten more condition functions
+2026-12-02: ten more condition functions
 with a condition index, xEdit parameter types and an observed opcode in the catalogue, none
 used by the masters, for mods' CTDAs and compiled scripts (`functions/conditions_rest.rs`):
 GetPCInFaction, GetPCIsClass, SameFactionAsPC, SameRaceAsPC, SameRace, IsActorEvil,

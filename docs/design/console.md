@@ -193,7 +193,7 @@ engine word. The expected source census was 33/90, then 33/85; 33/77 since #3615
 (2026-11-23) registered eight base-game functions players' games call (SameFaction,
 SameSex, HasFriendDisposition, GetFatiguePercentage, GetTimeDead, GetLastHitCritical,
 GetIsObjectType, GetVampire); 33/76 since #3787 registered SameSexAsPC; 33/75 since
-`ModScale` was wired through `functions::objects::handles_source` and `console::registry`. 33/64 since 2026-12-02 (`PARITY_TRACKER.md`) registered ten condition functions (GetPCInFaction, GetPCIsClass, SameFactionAsPC, SameRaceAsPC, SameRace, IsActorEvil, GetIsPlayableRace, ChallengeLocked, GetWindSpeed, GetTalkedToPCParam; `functions::conditions_rest`) and IsTorchOut as a no-op; 33/60 the same day registered GetActorsInHigh, GetArmorRatingUpperBody, IsContinuingPackagePCNear and GetDialogueEmotionValue (a no-op). All four console controls,
+`ModScale` was wired through `functions::objects::handles_source` and `console::registry`. 33/64 since 2026-12-02 registered ten condition functions (GetPCInFaction, GetPCIsClass, SameFactionAsPC, SameRaceAsPC, SameRace, IsActorEvil, GetIsPlayableRace, ChallengeLocked, GetWindSpeed, GetTalkedToPCParam; `functions::conditions_rest`) and IsTorchOut as a no-op; 33/60 the same day registered GetActorsInHigh, GetArmorRatingUpperBody, IsContinuingPackagePCNear and GetDialogueEmotionValue (a no-op). All four console controls,
 including that census, passed in hosted checkout `098f6d07` (parents `72b385a5`,
 `c7aa2c76`; [run](https://github.com/LootJunkieAzza/NVForever/actions/runs/44168232041)).
 Earlier partial results remain recorded in PR #2772. Native

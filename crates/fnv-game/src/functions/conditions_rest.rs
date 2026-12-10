@@ -1,5 +1,5 @@
 //! Vanilla condition functions no shipped script or condition calls, so no opcode of
-//! theirs was registered before (parity tracker, `PARITY_TRACKER.md` §2): a mod's CTDA
+//! theirs was registered before: a mod's CTDA
 //! or compiled script that used one read 0 as an unhandled function. Each has its
 //! condition index and xEdit parameter types in the catalogue (`condition_index`,
 //! `xedit_param_types`) and its opcode recorded as observed, so the parameter encoding

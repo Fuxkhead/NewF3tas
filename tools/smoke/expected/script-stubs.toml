@@ -114,5 +114,5 @@ no_op = 7
 # claude/swinging-traps implemented trapUpdate (1 call, traps.md §4): 1 -> 0 stubs, 1 -> 0 calls.
 # #3615 registered GetIsObjectType (1 condition use, the last unregistered function the masters
 # use) and seven more base-game functions; GetVampire is a no-op: unhandled_used 1 -> 0, no_op 4 -> 5.
-# 2026-12-02 (local branch vita-probe, PARITY_TRACKER.md) registered vanilla condition functions only mods
+# 2026-12-02 registered vanilla condition functions only mods
 # use (functions::conditions_rest); IsTorchOut and GetDialogueEmotionValue are no-ops: no_op 5 -> 7.

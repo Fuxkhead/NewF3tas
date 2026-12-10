@@ -1375,7 +1375,7 @@ dependencies = [
 
 [[package]]
 name = "fnv-snap"
-version = "0.9.0"
+version = "0.8.1"
 dependencies = [
  "bytes",
  "fnv-snap-derive",
@@ -1384,7 +1384,7 @@ dependencies = [
 
 [[package]]
 name = "fnv-snap-derive"
-version = "0.9.0"
+version = "0.8.1"
 dependencies = [
  "proc-macro2",
  "quote",
