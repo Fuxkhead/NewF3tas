@@ -137,7 +137,7 @@ set "GAME=%~1"
 if "%GAME%"=="" set /p GAME=Fallout New Vegas folder with TTW copied into its Data folder: 
 set "GAME=%GAME:"=%"
 set "DATA=%GAME%"
-if exist "%GAME%\Data\FalloutNV.esm" set "DATA=%GAME%\Data"
+if not exist "%GAME%\FalloutNV.esm" if exist "%GAME%\Data\FalloutNV.esm" set "DATA=%GAME%\Data"
 if not exist "%DATA%\FalloutNV.esm" (
   echo FalloutNV.esm is not in "%GAME%" or its Data folder.
   pause

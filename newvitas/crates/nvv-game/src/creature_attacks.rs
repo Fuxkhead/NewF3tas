@@ -21,6 +21,8 @@ pub struct Strike {
 #[derive(Default)]
 pub struct Catalogue {
     pub rigs: HashMap<String, Vec<Strike>>,
+    /// A rig's own swings with a held melee weapon, by (rig, weapon type: `1hm`, `2hm`).
+    pub weapons: HashMap<(String, String), Vec<Strike>>,
 }
 
 impl Catalogue {
@@ -35,7 +37,14 @@ impl Catalogue {
             let mut parts = line.split_whitespace();
             let (Some(rig), Some(clip), Some(duration), Some(hit), Some(kind)) = (parts.next(), parts.next(), parts.next(), parts.next(), parts.next()) else { continue };
             let (Ok(duration), Ok(hit)) = (duration.parse::<f32>(), hit.parse::<f32>()) else { continue };
-            if !duration.is_finite() || !(0.0 < hit && hit <= duration) || !matches!(kind, "strike" | "power") {
+            if !duration.is_finite() || !(0.0 < hit && hit <= duration) {
+                continue;
+            }
+            if let Some(w) = kind.strip_prefix("w:") {
+                catalogue.weapons.entry((rig.to_string(), w.to_string())).or_default().push(Strike { clip: clip.to_string(), duration, hit, power: false });
+                continue;
+            }
+            if !matches!(kind, "strike" | "power") {
                 continue;
             }
             catalogue.rigs.entry(rig.to_string()).or_default().push(Strike { clip: clip.to_string(), duration, hit, power: kind == "power" });

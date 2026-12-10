@@ -24,10 +24,22 @@ pub fn cook(out: &mut Out) -> std::io::Result<(usize, usize)> {
     for (folder, skeleton_paths) in by_folder {
         let prefix = format!("{folder}\\");
         let mut candidates = BTreeMap::new();
+        let mut weapon_candidates = BTreeMap::new();
         for path in &assets {
             let Some(rest) = path.strip_prefix(&prefix) else { continue };
             let name = rest.strip_prefix("specialanims\\").unwrap_or(rest);
             let Some(stem) = name.strip_suffix(".kf").filter(|n| !n.contains('\\')) else { continue };
+            // A creature's own swings with a held melee weapon (`1hmattack*`, `2hmattack*`:
+            // the Capital Wasteland's super mutants with their sledgehammers and boards),
+            // listed as `w:<type>` and played in place of the human clip retargeted, which
+            // swung a mutant's arms on a man's timing and shape (2026-12-10).
+            if let Some((wtype, group)) = ["1hm", "2hm"].iter().find_map(|w| stem.strip_prefix(&format!("{w}attack")).map(|g| (*w, g))) {
+                if group.contains("power") || ["up", "down", "is"].iter().any(|suffix| group.ends_with(suffix)) || group.ends_with("up_a") || group.ends_with("down_a") || group.ends_with("up_b") || group.ends_with("down_b") {
+                    continue;
+                }
+                weapon_candidates.entry(name).or_insert((path, wtype));
+                continue;
+            }
             let Some(group) = stem.strip_prefix("h2hattack").or_else(|| stem.strip_prefix("attack")) else { continue };
             // Forward power clips need root motion. Standing power attacks can use the
             // same grounded movement and blocking as an ordinary bite or swipe.
@@ -50,6 +62,14 @@ pub fn cook(out: &mut Out) -> std::io::Result<(usize, usize)> {
                 let Some(hit) = hit.filter(|t| *t > 0.0 && *t <= *len) else { continue };
                 let kind = if *power { "power" } else { "strike" };
                 catalog.push_str(&format!("{id} {clip} {len:.4} {hit:.4} {kind} {name}\n"));
+                clips += 1;
+            }
+            for (name, (path, wtype)) in &weapon_candidates {
+                let Some(clip) = out.clip(folder, &format!("creature:{id}:{name}"), std::slice::from_ref(*path), &skeleton) else { continue };
+                let (len, keys) = &out.clip_keys[&clip];
+                let hit = keys.iter().find_map(|(t, key)| key.lines().any(|line| line.trim().eq_ignore_ascii_case("hit")).then_some(*t));
+                let Some(hit) = hit.filter(|t| *t > 0.0 && *t <= *len) else { continue };
+                catalog.push_str(&format!("{id} {clip} {len:.4} {hit:.4} w:{wtype} {name}\n"));
                 clips += 1;
             }
             rigs += usize::from(clips != before);

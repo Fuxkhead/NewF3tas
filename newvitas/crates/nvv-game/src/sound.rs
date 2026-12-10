@@ -197,6 +197,34 @@ impl GameSound {
         }
     }
 
+    /// No longer keeps `files` decoded for good (the sounds of a weapon put away: each
+    /// weapon ever held kept its shots and reloads pinned, and the cache grew past its
+    /// bound, 6 -> 12 MiB in a session, 2026-12-10); they go like any other when the cache
+    /// is full.
+    pub fn unpin(&self, files: &[String]) {
+        let mut pinned = self.pinned.lock().unwrap_or_else(|p| p.into_inner());
+        for f in files {
+            pinned.remove(f);
+        }
+    }
+
+    /// Drops every decoded sound no one plays now and not pinned (the heap near its end:
+    /// before an autosave, which takes 5-7 MiB while it writes). Returns the bytes freed.
+    pub fn shrink(&self) -> usize {
+        let mut cache = self.cache.lock().unwrap_or_else(|p| p.into_inner());
+        let pinned = self.pinned.lock().unwrap_or_else(|p| p.into_inner());
+        let gone: Vec<(String, usize)> = cache
+            .iter()
+            .filter_map(|(k, v)| v.as_ref().filter(|s| Arc::strong_count(s) == 1 && !pinned.contains(k)).map(|s| (k.clone(), s.data.len() * 2)))
+            .collect();
+        let mut freed = 0;
+        for (k, n) in gone {
+            cache.remove(&k);
+            freed += n;
+        }
+        freed
+    }
+
     /// Bytes of decoded samples the cache holds now (the memory log).
     pub fn cache_bytes(&self) -> usize {
         self.cache.lock().unwrap_or_else(|p| p.into_inner()).values().flatten().map(|s| s.data.len() * 2).sum()

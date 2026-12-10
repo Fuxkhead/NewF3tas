@@ -94,6 +94,26 @@ impl GameLayer {
         crate::gamecrime::activate(g, FormId(r)).map(|v| v.to_string())
     }
 
+    /// The player sits on furniture `r`: when its script has an OnActivate block, the game
+    /// runs it first, and the player sits only if the script let the activation through (a
+    /// bare `Activate`). Vault 112's pod (MQ04PlayerPodScript) refuses without the Vault 112
+    /// jumpsuit on and has the Robobrain say so; seats were sat on without asking, so the
+    /// player went into Tranquility Lane in any clothes (2026-12-10). True: sit.
+    pub fn seat_activation(&mut self, r: u32) -> bool {
+        let GameLayer::Running(g, ..) = self else { return true };
+        let rf = FormId(r);
+        let scripted = g.ref_script(rf).and_then(|s| g.data.script(s)).is_some_and(|u| u.has_block(fnv_game::game::event::ON_ACTIVATE));
+        if !scripted {
+            return true;
+        }
+        let first = g.events.len();
+        let Ok(result) = crate::gamecrime::activate(g, rf) else { return true };
+        if result["result"] != "script" {
+            return result["result"] != "prevented" && result["result"] != "destroyed";
+        }
+        g.events[first..].iter().any(|e| matches!(&e.kind, fnv_game::trace::EventKind::Activated { reference, outcome: Some(_), .. } if *reference == rf))
+    }
+
     /// Whether placed door `r` is flagged Inaccessible (record flag 0x100 [documented: GECK
     /// wiki GetFormFlag]): a door for show that leads nowhere (Vault 101's), which the
     /// original will not open, saying "Inaccessible".

@@ -45,6 +45,14 @@ fn adjusted_footing(body: Body, step: Vec2, nav: Option<&NavWorld>, ground: &dyn
     ((to.z - from.z).abs() <= 36.0 && sight(from + chest, to + chest)).then_some(to)
 }
 
+/// [`walk_around`], except for an Immobile actor (`Combat::immobile`), which stays.
+fn walk_unless(fixed: bool, state: &mut ActorState, way: Vec2, dt: f32, slot: usize, bodies: &mut [Option<Body>], nav: Option<&NavWorld>, ground: &dyn Fn(Vec3) -> Option<f32>, sight: &mut dyn FnMut(Vec3, Vec3) -> bool) -> f32 {
+    if fixed {
+        return 0.0;
+    }
+    walk_around(state, way, dt, slot, bodies, nav, ground, sight)
+}
+
 fn walk_around(state: &mut ActorState, way: Vec2, dt: f32, slot: usize, bodies: &mut [Option<Body>], nav: Option<&NavWorld>, ground: &dyn Fn(Vec3) -> Option<f32>, sight: &mut dyn FnMut(Vec3, Vec3) -> bool) -> f32 {
     let from = state.pos;
     let step = way.normalize_or_zero() * (CREATURE_SPEED * dt).min(way.length());
@@ -196,6 +204,11 @@ pub struct Combat {
     /// Actors NVForever's rules say would not attack the player (factions, companions,
     /// Sunny Smiles's dog): New Vitas's own rule (aggressive creatures attack) gives way.
     pub peaceful: std::collections::HashSet<u32>,
+    /// Actors whose base is flagged Immobile (turrets, the Pitt's and Broken Steel's fixed
+    /// guns): they turn and fire where they stand and are never walked or pushed by the
+    /// fight (Megaton's Mark I turret slid up to the player to hit him, 2026-12-10)
+    /// [documented: GECK wiki GetIsImmobile, "incapable of moving"].
+    pub immobile: std::collections::HashSet<u32>,
     /// Actors fleeing from the player (NVForever's rules: a cowardly one, a child; by
     /// reference), and whether each cowers now, far enough off.
     pub fleeing: HashMap<u32, bool>,
@@ -347,7 +360,7 @@ impl Combat {
     }
 
     pub fn new() -> Combat {
-        Combat { health: PLAYER_HEALTH, max_health: PLAYER_HEALTH, dead_for: None, target: None, hit_flash: 0.0, bitten: Vec::new(), kills: 0, engaged: 0, sneaking: false, danger: 0, detect: HashMap::new(), detect_live: false, chases: HashMap::new(), paths: (0, 0), arms: Arms::default(), natural_attacks: HashMap::new(), creature_catalogue: Catalogue::default(), creature_swings: HashMap::new(), peaceful: Default::default(), fleeing: HashMap::new(), fetch: HashMap::new(), rivals: HashMap::new(), aim: HashMap::new(), burst: HashMap::new(), delay_mult: HashMap::new(), since_shot: HashMap::new(), weapon_attacks: HashMap::new(), parts: HashMap::new(), queued_parts: Vec::new(), pellets: Vec::new(), shot_range: None, melee_swing: false, game_decides: false, near: Vec::new(), bodies: Vec::new(), near_age: 0.0, near_key: None, rng: 0x2545_f491 }
+        Combat { health: PLAYER_HEALTH, max_health: PLAYER_HEALTH, dead_for: None, target: None, hit_flash: 0.0, bitten: Vec::new(), kills: 0, engaged: 0, sneaking: false, danger: 0, detect: HashMap::new(), detect_live: false, chases: HashMap::new(), paths: (0, 0), arms: Arms::default(), natural_attacks: HashMap::new(), creature_catalogue: Catalogue::default(), creature_swings: HashMap::new(), peaceful: Default::default(), immobile: Default::default(), fleeing: HashMap::new(), fetch: HashMap::new(), rivals: HashMap::new(), aim: HashMap::new(), burst: HashMap::new(), delay_mult: HashMap::new(), since_shot: HashMap::new(), weapon_attacks: HashMap::new(), parts: HashMap::new(), queued_parts: Vec::new(), pellets: Vec::new(), shot_range: None, melee_swing: false, game_decides: false, near: Vec::new(), bodies: Vec::new(), near_age: 0.0, near_key: None, rng: 0x2545_f491 }
     }
 
     pub fn committed_weapon(&self, actor: u32) -> Option<u32> {
@@ -518,6 +531,7 @@ impl Combat {
         let ground_at = |pos: Vec3| ground(pos.x, pos.y);
         for (slot, &i) in near.iter().enumerate() {
             let form = actors.placed[i].form_id;
+            let fixed = self.immobile.contains(&form);
             if actors.placed[i].place != place || actors.hidden.contains(&i) {
                 actors.full_attack(i, None);
                 self.weapon_attacks.remove(&form);
@@ -568,7 +582,7 @@ impl Combat {
                     self.fleeing.insert(actors.placed[i].form_id, false);
                 }
                 if let Some(b) = &mut bodies[slot] {
-                    b.movable = true;
+                    b.movable = !fixed;
                 }
                 if s.clip != Clip::Run {
                     s.clip = Clip::Run;
@@ -614,7 +628,7 @@ impl Combat {
                     }
                 }
                 let way = (target - s.pos).truncate();
-                let moved = walk_around(s, way, dt, slot, &mut bodies, nav, &ground_at, sight);
+                let moved = walk_unless(fixed, s, way, dt, slot, &mut bodies, nav, &ground_at, sight);
                 s.anim_t += (moved / CREATURE_SPEED).min(dt);
                 continue;
             }
@@ -641,7 +655,7 @@ impl Combat {
                     continue;
                 }
                 if let Some(b) = &mut bodies[slot] {
-                    b.movable = true;
+                    b.movable = !fixed;
                 }
                 if s.clip != Clip::Run {
                     s.clip = Clip::Run;
@@ -663,7 +677,7 @@ impl Combat {
                     }
                 }
                 let way = (target - s.pos).truncate();
-                let moved = walk_around(s, way, dt, slot, &mut bodies, nav, &ground_at, sight);
+                let moved = walk_unless(fixed, s, way, dt, slot, &mut bodies, nav, &ground_at, sight);
                 s.anim_t += (moved / CREATURE_SPEED).min(dt);
                 continue;
             }
@@ -771,7 +785,7 @@ impl Combat {
                     // reach for the moment of contact meant no creature ever hit a moving
                     // player (2026-12-02).
                     if dist > reach * 0.6 {
-                        walk_around(s, (feet - s.pos).truncate(), dt, slot, &mut bodies, nav, &ground_at, sight);
+                        walk_unless(fixed, s, (feet - s.pos).truncate(), dt, slot, &mut bodies, nav, &ground_at, sight);
                     }
                     let dist = (s.pos - feet).truncate().length();
                     let in_range = dist <= reach * MOVING_LEEWAY && (feet.z - s.pos.z).abs() <= until;
@@ -833,8 +847,24 @@ impl Combat {
                     if elapsed >= attack.duration {
                         self.weapon_attacks.remove(&form);
                     }
-                    // The weapon's body clip, cooked on the human skeleton (retargeted onto any
-                    // other: a super mutant's, the swampfolk's).
+                    // The rig's own swing with this weapon type when its creature folder has
+                    // one (a super mutant's `2hmattack*` with a sledgehammer), its strike put
+                    // at the attack's contact; else the weapon's body clip, cooked on the
+                    // human skeleton (retargeted onto any other: the swampfolk's).
+                    let own = self.creature_catalogue.weapons.get(&(actors.placed[i].skeleton.clone(), gun.prefix.clone())).filter(|v| !v.is_empty());
+                    if let Some(strikes) = own {
+                        let k = (form as usize / 7) % strikes.len();
+                        let st = &strikes[k];
+                        let t = elapsed.max(0.0);
+                        let at = if t <= attack.contact {
+                            t / attack.contact.max(1e-3) * st.hit
+                        } else {
+                            st.hit + (t - attack.contact) / (attack.duration - attack.contact).max(1e-3) * (st.duration - st.hit)
+                        };
+                        let clip = st.clip.clone();
+                        actors.full_attack(i, Some((&clip, at.clamp(0.0, st.duration - 0.001))));
+                        continue;
+                    }
                     let clip = if elapsed < 0.0 { &gun.aim_clip } else { &gun.attack_clip };
                     let clip = clip.as_deref().map(nvv_render::actors::human_clip);
                     actors.full_attack(i, clip.as_deref().map(|file| (file, elapsed.clamp(0.0, attack.duration - 0.001))));
@@ -973,7 +1003,7 @@ impl Combat {
                     }
                 }
                 let way = (target - s.pos).truncate();
-                let moved = walk_around(s, way, dt, slot, &mut bodies, nav, &ground_at, sight);
+                let moved = walk_unless(fixed, s, way, dt, slot, &mut bodies, nav, &ground_at, sight);
                 anim_dt = (moved / CREATURE_SPEED).min(dt);
             } else {
                 if s.clip != Clip::Attack {
@@ -982,7 +1012,7 @@ impl Combat {
                 }
                 // Still after the player while it attacks (see the swing's above).
                 if dist > reach * 0.6 {
-                    walk_around(s, (feet - s.pos).truncate(), dt, slot, &mut bodies, nav, &ground_at, sight);
+                    walk_unless(fixed, s, (feet - s.pos).truncate(), dt, slot, &mut bodies, nav, &ground_at, sight);
                 }
                 let dist = (s.pos - feet).truncate().length();
                 // One bite per attack cycle, halfway through it, if the player is in reach then.

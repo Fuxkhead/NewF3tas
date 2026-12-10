@@ -178,6 +178,9 @@ impl PlayerBody {
     /// the legs, `tp_aim`, `tp_attack`, `tp_reload` laid over; a missing one keeps the one
     /// before). Reads them now.
     pub fn set_weapon(&mut self, r: &mut Renderer, model: Option<&str>, clips: &std::collections::HashMap<String, String>) {
+        // What the weapon put away used, let go below once the new one is in.
+        let old_anims: Vec<String> = self.armed.iter().flatten().cloned().chain(self.actions.values().map(|c| c.name.clone())).collect();
+        let old_model = self.weapon.clone();
         self.armed = BASES.iter().map(|key| clips.get(&format!("tp_{key}")).filter(|name| self.set.preload_clip(name).is_some()).cloned()).collect();
         self.actions = ACTIONS.iter().filter_map(|&key| {
             let name = clips.get(&format!("tp_{key}"))?.clone();
@@ -196,6 +199,24 @@ impl PlayerBody {
         self.set.preload(r);
         let equip = clips.get("tp_equip").or_else(|| clips.get("fp_equip")).map(String::as_str);
         self.set.set_bone_rest_from_clip(0, "Weapon", equip);
+        let keep: std::collections::HashSet<String> = self
+            .armed
+            .iter()
+            .flatten()
+            .cloned()
+            .chain(self.actions.values().map(|c| c.name.clone()))
+            .chain(self.defaults.values().map(|c| c.name.clone()))
+            .chain(self.furniture.iter().cloned())
+            .chain(self.base.iter().flatten().cloned())
+            .chain(self.set.placed.iter().flat_map(|p| [p.anim.clone(), p.run.clone(), p.attack.clone()]).flatten())
+            .chain(self.set.walk.iter().flatten().cloned())
+            .chain(equip.map(str::to_string))
+            .collect();
+        let mut gone_anims: Vec<String> = old_anims.into_iter().filter(|a| !keep.contains(a)).collect();
+        gone_anims.sort();
+        gone_anims.dedup();
+        let gone_models: Vec<String> = old_model.into_iter().filter(|m| self.weapon.as_ref() != Some(m) && !self.set.placed.iter().any(|p| &p.model == m)).collect();
+        self.set.forget(r, &gone_models, &gone_anims);
     }
 
     pub fn attack_duration(&self) -> f32 {

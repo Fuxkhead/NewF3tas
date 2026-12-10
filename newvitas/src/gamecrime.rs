@@ -23,6 +23,20 @@ pub fn activate(g: &mut Game, target: FormId) -> Result<serde_json::Value, Strin
     if let Some((item, count)) = taken {
         g.player_stole(Some(target), None, item, count);
     }
+    // A script that passed the activation on (`Activate` in its OnActivate) to a locked
+    // door or container: the default action's "locked" answer is the one the player
+    // meets, so the lock screen opens. Rivet City's doors (RCDoorScript) answered only
+    // "script" and never opened or offered their lock (2026-12-10).
+    if result["result"] == "script" {
+        let locked = g.events.iter().skip(first_event).find_map(|event| match &event.kind {
+            EventKind::Activated { reference, by: FormId::PLAYER_REF, outcome: Some(outcome) } if *reference == target && outcome["result"] == "locked" => Some(outcome.clone()),
+            _ => None,
+        });
+        if let Some(mut o) = locked {
+            o["script"] = serde_json::Value::Bool(true);
+            return Ok(o);
+        }
+    }
     Ok(result)
 }
 

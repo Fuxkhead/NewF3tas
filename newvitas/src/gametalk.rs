@@ -332,6 +332,74 @@ impl GameLayer {
         Ok(g.dialogue.is_some())
     }
 
+    /// Whether someone is saying a Goodbye greeting to the player now (said as a subtitle;
+    /// its end script runs when it is over). The autosave waits for it.
+    pub fn greeting_player(&self) -> bool {
+        let GameLayer::Running(g, ..) = self else { return false };
+        g.speech.iter().any(|s| s.greeting && s.target == Some(FormId::PLAYER_REF))
+    }
+
+    /// A save made while Vault 112's greeter Robobrain was saying its welcome (an autosave
+    /// mid-line: the line counted as said, its end script never ran) keeps the player
+    /// from the jumpsuit for good: the welcome is Say Once, and its end script is what
+    /// gives the suit and sets MQ03 stage 65. When that line has been said, MQ03 is still
+    /// short of 65 and the player has no Vault 112 suit, its end script is run now
+    /// (Fallout3.esm INFO 0009296B; 2026-12-10). True when it ran.
+    pub fn vault112_welcome_repair(&mut self) -> bool {
+        let GameLayer::Running(g, ..) = self else { return false };
+        let Some(mq03) = g.data.by_edid("MQ03") else { return false };
+        let welcome = FormId((mq03.0 & 0xFF00_0000) | 0x0009_296B);
+        if !g.said_once(welcome) {
+            return false;
+        }
+        let ctx = fnv_game::game::RunCtx { self_ref: None, action_ref: None, quest: Some(mq03) };
+        let check = "if ( GetStage MQ03 < 65 ) && ( Player.GetItemCount VaultSuit112 == 0 )\n SetStage MQ03 65\n Player.AddItem VaultSuit112 1\nendif";
+        let done = |g: &fnv_game::Game<'static>| g.quests.get(&mq03).is_some_and(|q| q.stages_done.contains(&65));
+        if done(g) {
+            return false;
+        }
+        let _ = g.run_source(check, ctx);
+        done(g)
+    }
+
+    /// Vault 101's G.O.A.T. day (CG03): once the Tunnel Snakes scene is over (stage 30,
+    /// which talking to Mr. Brotch sets too, stage 40, with the player's fighting turned
+    /// off and `player.scaonactor`), Butch, Wally and Paul fight the player no more. A
+    /// fight that came back (a save loaded mid-fight, a grudge or StartCombat left over)
+    /// went on for good: the player cannot hit back, CG03's half-health rule never ends
+    /// it, and Mr. Brotch would not start the test (device log 2026-12-10). Each one still
+    /// fighting or hostile is stopped (`StopCombat`: its grudge, StartCombat and crimes
+    /// go with it). Returns the actors stopped and a line for the log each.
+    pub fn tunnel_snakes_repair(&mut self) -> Vec<(u32, String)> {
+        let GameLayer::Running(g, ..) = self else { return Vec::new() };
+        let Some(cg03) = g.data.by_edid("CG03") else { return Vec::new() };
+        if !g.quests.get(&cg03).is_some_and(|q| q.running && q.stages_done.contains(&30)) {
+            return Vec::new();
+        }
+        let mut out = Vec::new();
+        for edid in ["CG03ButchREF", "CG03WallyMackREF", "CG03PaulHannonREF"] {
+            let Some(r) = g.data.by_edid(edid) else { continue };
+            let fighting = g.awareness.state(r).in_combat();
+            let why = g.hostility_text(r, FormId::PLAYER_REF);
+            if fighting || why.is_some() {
+                let why = why.map_or(String::new(), |w| format!(" ({w})"));
+                out.push((r.0, format!("Vault 101: {edid} still fought the player after the Tunnel Snakes scene ended (CG03 stage 30){why}: its fight stopped")));
+                g.stop_combat(r);
+            }
+        }
+        out
+    }
+
+    /// Diagnostic: why `actor`'s GREETING lines were or were not picked when the player
+    /// talked to it (NVForever's dialogue debugger, the lines written for this speaker):
+    /// Vault 112's greeter Robobrain gave its generic robot line, not its welcome that
+    /// hands out the jumpsuit (2026-12-10).
+    pub fn explain_greeting(&mut self, actor: u32) -> Vec<String> {
+        let GameLayer::Running(g, ..) = self else { return Vec::new() };
+        let Some(topic) = g.data.greeting else { return Vec::new() };
+        g.explain_topic_text(FormId(actor), Some(FormId::PLAYER_REF), topic, false)
+    }
+
     /// The talker a script's bare `Activate` asked to talk to the player (an intercom's
     /// OnActivate calling `Activate`: GNR's outer door, Fallout3.esm SCPT 0x0A06EC63).
     /// NVForever only queues these (`Game::script_talks`); the last one is taken.
@@ -354,6 +422,19 @@ impl GameLayer {
     pub fn would_attack_player(&mut self, r: u32) -> bool {
         let GameLayer::Running(g, ..) = self else { return false };
         g.would_attack(FormId(r), FormId::PLAYER_REF)
+    }
+
+    /// Diagnostic: `r`'s current AI package (its type, whether it carries Dialogue data,
+    /// and how many conditions gate it), for tracing a scripted scene against a nearby
+    /// actor's independent hostility (a package racing a forced greet, 2026-12-10).
+    pub fn package_debug(&mut self, r: u32) -> Option<String> {
+        let GameLayer::Running(g, ..) = self else { return None };
+        let p = g.current_package(FormId(r))?;
+        let def = g.package_def(&p);
+        let ty = def.map_or("?".to_string(), |d| format!("{:?}", d.ty));
+        let conds = def.map_or(0, |d| d.conditions.len());
+        let dialogue = def.is_some_and(|d| d.dialogue.is_some());
+        Some(format!("{ty} ({:08X}), {conds} condition(s){}", p.0, if dialogue { ", Dialogue data" } else { "" }))
     }
 
     pub fn talking(&self) -> bool {

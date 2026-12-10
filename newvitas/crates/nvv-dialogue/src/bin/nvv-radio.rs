@@ -103,6 +103,7 @@ fn main() {
     // own worldspace).
     let ix = fnv_world::WorldIndex::build(&lo, &schema);
     let mut stations: Vec<(FormId, FormId, String, String, [f32; 3], f32, f32, u32)> = Vec::new();
+    let mut alts: Vec<(FormId, FormId, [f32; 3], f32, u32)> = Vec::new();
     for (&r, p) in &refs.refs {
         let Some((_, rec)) = fnv_world::fields::winner(&lo, p.base.0) else { continue };
         if &rec.header.sig != b"TACT" || rec.header.flags & 0x0002_0000 == 0 || rec.header.flags & 0x1000_0000 != 0 || p.flags & 0x20 != 0 {
@@ -121,13 +122,38 @@ fn main() {
         let (radius, static_pct) = rsubs.iter().find(|s| &s.sig == b"XRDO" && s.data.len() >= 12).map_or((0.0, 0.0), |s| {
             let f = |o: usize| f32::from_le_bytes([s.data[o], s.data[o + 1], s.data[o + 2], s.data[o + 3]]);
             let kind = u32::from_le_bytes([s.data[4], s.data[5], s.data[6], s.data[7]]);
-            (if kind == 0 { f(0) } else { 0.0 }, f(8))
+            // 0 radius, 1 everywhere, 2 its worldspace and linked interiors (everywhere on its
+            // map here), 3 linked interiors, 4 its cell only: the last two are heard only
+            // inside, which the Vita does not do yet, so they get a radius of 1 (heard
+            // nowhere) rather than everywhere (Vault 101's PA system, type 3, would play
+            // all over the Capital Wasteland once indoor stations are put on their map).
+            (match kind {
+                0 => f(0),
+                3 | 4 => 1.0,
+                _ => 0.0,
+            }, f(8))
         });
+        // A station placed more than once (Galaxy News Radio's weak signal and the one
+        // the game enables when the relay is fixed): the others as `alt` lines.
         if stations.iter().any(|s| s.1 == p.base) {
+            alts.push((p.base, r, p.pos, radius, world));
             continue;
         }
         stations.push((r, p.base, edid, name, p.pos, radius, static_pct, world));
     }
+    // The map a station placed indoors is heard on (an interior has no worldspace): the
+    // Capital Wasteland for Fallout 3's plugins under Tale of Two Wastelands, else none
+    // (the Vita takes the Mojave's). Worked out here, where the plugins' names are known:
+    // the Vita guessed it from the same plugin's stations placed outdoors, and Enclave
+    // Radio, placed only inside, was heard on the Mojave's map only (2026-12-10).
+    const FO3_PLUGINS: [&str; 8] = ["fallout3.esm", "anchorage.esm", "thepitt.esm", "brokensteel.esm", "pointlookout.esm", "zeta.esm", "taleoftwowastelands.esm", "yupttw.esm"];
+    let capital = names.iter().position(|n| n.eq_ignore_ascii_case("Fallout3.esm")).map(|i| ((i as u32) << 24) | 0x0007_EA1F);
+    let indoor_family = |r: FormId, world: u32| -> u32 {
+        match (world, capital, names.get((r.0 >> 24) as usize)) {
+            (0, Some(c), Some(n)) if FO3_PLUGINS.iter().any(|p| n.eq_ignore_ascii_case(p)) => c,
+            _ => 0,
+        }
+    };
     let dir = out_dir.join("radio");
     std::fs::create_dir_all(&dir).expect("radio folder");
     let mut text = String::new();
@@ -182,6 +208,15 @@ fn main() {
         text += &format!("station {cooked} {edid} {:.0} {:.0} {:.0} {radius:.0} {static_pct:.0} {name}\n", pos[0], pos[1], pos[2]);
         text += &format!("ref {cooked} {:08X}\n", r.0);
         text += &format!("world {cooked} {world:08X}\n");
+        // `family <n> <worldspace>`: the map station n is heard on when placed indoors.
+        let fam = indoor_family(*r, *world);
+        if fam != 0 {
+            text += &format!("family {cooked} {fam:08X}\n");
+        }
+        // `alt <n> <reference> <worldspace> <x> <y> <z> <radius>`: another placing of it.
+        for (_, ar, apos, arad, aworld) in alts.iter().filter(|a| a.0 == *base) {
+            text += &format!("alt {cooked} {:08X} {aworld:08X} {:.0} {:.0} {:.0} {arad:.0}\n", ar.0, apos[0], apos[1], apos[2]);
+        }
         text += &lines;
         println!("{edid} ({name}): {} lines ({songs} songs), {:.0} min, {missing} without a file; range {}", lines.lines().count(), secs / 60.0, if *radius > 0.0 { format!("{radius:.0}") } else { "everywhere".into() });
         cooked += 1;

@@ -158,6 +158,9 @@ impl FirstPersonRig {
     /// `fp_attack`, `fp_reload`, `fp_equip` from its `weapon/<id>.txt`; a missing one keeps
     /// the one before). Reads them now.
     pub fn set_weapon(&mut self, r: &mut Renderer, model: Option<&str>, clips: &std::collections::HashMap<String, String>, sighting: Option<[f32; 3]>) {
+        // What the weapon put away used, let go below once the new one is in.
+        let old_anims: Vec<String> = self.set.placed.iter().filter_map(|p| p.anim.clone()).collect();
+        let old_models: Vec<String> = self.weapon.iter().chain(self.worn.iter()).cloned().collect();
         self.sighting = sighting.map(Vec3::from);
         self.relief = None;
         self.has_reload_open = clips.contains_key("fp_reloadstart");
@@ -181,6 +184,11 @@ impl FirstPersonRig {
         self.set.preload(r);
         self.set.set_bone_rest_from_clip(0, "Weapon", clips.get("fp_equip").map(String::as_str));
         self.len = std::array::from_fn(|i| self.set.clip_length(i, Clip::Idle).unwrap_or(1.0).max(0.05));
+        let now_anims: Vec<String> = self.set.placed.iter().filter_map(|p| p.anim.clone()).collect();
+        let now_models: Vec<String> = self.weapon.iter().chain(self.worn.iter()).chain(self.set.placed.iter().map(|p| &p.model)).cloned().collect();
+        let gone_anims: Vec<String> = old_anims.into_iter().filter(|a| !now_anims.contains(a)).collect();
+        let gone_models: Vec<String> = old_models.into_iter().filter(|m| !now_models.contains(m)).collect();
+        self.set.forget(r, &gone_models, &gone_anims);
     }
 
     pub fn has_reload_open(&self) -> bool {
@@ -235,7 +243,11 @@ impl FirstPersonRig {
     /// The weapon's muzzle flash (model and place under its weapon node), shown while
     /// `on`; read now so the first shot does not wait for it.
     pub fn set_muzzle(&mut self, r: &mut Renderer, muzzle: Option<(String, Mat4)>) {
+        let old: Vec<String> = self.set.attached.values().flatten().map(|(m, _)| m.clone()).filter(|m| muzzle.as_ref().is_none_or(|(n, _)| n != m)).collect();
         self.set.attached.clear();
+        let mut seen = std::collections::HashSet::new();
+        let old: Vec<String> = old.into_iter().filter(|m| seen.insert(m.clone())).collect();
+        self.set.forget(r, &old, &[]);
         if let Some((m, local)) = muzzle {
             self.set.preload_model(r, &m);
             for i in 0..self.set.placed.len() {

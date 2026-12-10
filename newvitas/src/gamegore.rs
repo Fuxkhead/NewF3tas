@@ -54,6 +54,16 @@ impl GameLayer {
         g.world.peek(FormId(r)).map(|s| s.base.0)
     }
 
+    /// Whether `r`'s base is a creature flagged Immobile (turrets) [documented: GECK wiki
+    /// GetIsImmobile].
+    pub fn is_immobile(&self, r: u32) -> bool {
+        let GameLayer::Running(g, ..) = self else { return false };
+        // Through its template's Base Data and a leveled list (the Capital Wasteland's
+        // LvlTurret* bases carry no flags of their own: their Mark I-VI templates do).
+        let Some(base) = fnv_game::functions::base_of(g, FormId(r)) else { return false };
+        g.template_source(base, FormId(r), |d| d.template_base).is_some_and(|(_, d)| &d.sig == b"CREA" && d.immobile)
+    }
+
     /// The parts of `r` that are gone (location, exploded).
     pub fn limbs_gone(&self, r: u32) -> Vec<(i32, bool)> {
         let GameLayer::Running(g, ..) = self else { return Vec::new() };

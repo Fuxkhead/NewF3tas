@@ -435,34 +435,54 @@ impl GameAi {
         // the area) get there while the player is away, as the original's low process takes
         // them: Mister Burke, off to Tenpenny Tower once the player takes his job, stood in
         // Moriarty's for good, his walk out of Megaton beyond the AI's graph (2026-12-07).
+        // An Escort to a place out of the graph is the same trip: Fallout 3's Dad, off to
+        // Rivet City after Vault 112 (MQ05DadToRivetCityStage10ESCORT, or the Travel
+        // MQ05DadToRivetCityStage10 when the player won't come), was set aside next to the
+        // vault and wandered there for good (device log 2026-12-10).
+        // Any other package whose place is in another cell or worldspace than the actor's is
+        // a trip too: the scientists' sandboxes inside Project Purity's rotunda (MQ05 stage
+        // 27, MQ05DadSandboxPPurityPostMutants) lie two doors from the steps where they
+        // waited, out of the AI's graph, so Dad was set aside to wander outside and MQ05
+        // could not go on (device log 2026-12-10).
+        let trip = |d: &fnv_game::package::PackageDef| matches!(d.ty, PackageType::Travel | PackageType::Escort);
+        // Where `p` sends `a` that it is not yet (`None`: nowhere, or already there).
+        let send_to = |g: &fnv_game::Game<'static>, a: FormId, p: FormId| -> Option<fnv_nav::Place> {
+            let def = g.package_def(&p)?;
+            let dest = match def.location.map(|l| l.kind) {
+                Some(LocationKind::NearReference(r)) => r,
+                Some(LocationKind::NearLinked) => g.world.placed.get(a).and_then(|r| r.linked),
+                _ => None,
+            }?;
+            // Not to an actor (a follower's package keeps it by someone).
+            if dest == FormId::PLAYER_REF || g.world.placed.get(dest).is_some_and(|p| g.data.actors.contains_key(&p.base)) {
+                return None;
+            }
+            let to = fnv_ai::goal::place_of_ref(g, dest)?;
+            let at = fnv_ai::goal::place_of_ref(g, a);
+            if at.is_some_and(|at| at.space == to.space && {
+                let (dx, dy, dz) = (at.pos[0] - to.pos[0], at.pos[1] - to.pos[1], at.pos[2] - to.pos[2]);
+                dx * dx + dy * dy + dz * dz < 256.0 * 256.0
+            }) {
+                return None;
+            }
+            (trip(def) || at.is_none_or(|at| at.space != to.space)).then_some(to)
+        };
         let mut sent: Vec<(FormId, Option<FormId>, [f32; 3], f32)> = Vec::new();
         for &a in &gone {
             if g.is_dead(a) || !g.present(a) || g.awareness.state(a).in_combat() {
                 continue;
             }
-            // A Travel package set aside because its place was out of the AI's graph
+            // A package set aside because its place was out of the AI's graph
             // (`Game::block_package`) is chosen again first: Mister Burke's walk to Tenpenny
             // Tower (MS11MisterBurkeTravelTenpenny, MS11 stage 40) could not be planned from
             // Moriarty's, so he took the next package of his list, his bar stool, and was
             // never sent (device log 2026-12-07: still in the saloon 8 hours on).
-            let blocked_travel = g.extra.get(&a).is_some_and(|e| e.package_blocked.keys().any(|p| g.package_def(p).is_some_and(|d| d.ty == PackageType::Travel)));
-            if blocked_travel {
+            let blocked_trip = g.extra.get(&a).is_some_and(|e| e.package_blocked.keys().any(|&p| send_to(&*g, a, p).is_some()));
+            if blocked_trip {
                 let _ = g.unblock_packages_of(a);
             }
-            let Some(extra) = g.extra.get(&a) else { continue };
-            let Some(package) = extra.current_package.filter(|_| !extra.package_goal_met) else { continue };
-            let Some(def) = g.package_def(&package).filter(|d| d.ty == PackageType::Travel) else { continue };
-            let dest = match def.location.map(|l| l.kind) {
-                Some(LocationKind::NearReference(r)) => r,
-                Some(LocationKind::NearLinked) => g.world.placed.get(a).and_then(|r| r.linked),
-                _ => None,
-            };
-            let Some(dest) = dest else { continue };
-            // Not to an actor (a follower's package keeps it by someone).
-            if dest == FormId::PLAYER_REF || g.world.placed.get(dest).is_some_and(|p| g.data.actors.contains_key(&p.base)) {
-                continue;
-            }
-            let Some(to) = fnv_ai::goal::place_of_ref(g, dest) else { continue };
+            let Some(package) = g.extra.get(&a).and_then(|e| e.current_package.filter(|_| !e.package_goal_met)) else { continue };
+            let Some(to) = send_to(g, a, package) else { continue };
             let cell = match to.space {
                 Space::Interior(c) => Some(FormId(c)),
                 Space::World(w) => g.world.placed.world_cell_at(FormId(w), to.pos),
@@ -470,7 +490,45 @@ impl GameAi {
             let heading = g.world.peek(a).map_or(0.0, |st| st.rot[2]);
             sent.push((a, cell, to.pos, heading));
         }
+        // Actors far off (not walking for the AI) whose trip ends in this area, the player
+        // having come ahead of them: there already, as the original's low process would
+        // have walked them. Dad, left at Vault 112 by an older build or a save loaded far
+        // from him, never reached the Science Lab where MQ05 waits for him (device log
+        // 2026-12-10) [design: the low process's walk is not simulated across the map].
+        let gr: &fnv_game::Game<'static> = g;
+        let far: Vec<(FormId, bool)> = gr
+            .extra
+            .iter()
+            .filter(|(id, _)| !here.contains(&id.0) && !self.ai.agents.contains_key(*id) && !sent.iter().any(|s| s.0 == **id))
+            .filter_map(|(&id, e)| {
+                let current = e.current_package.filter(|_| !e.package_goal_met).and_then(|p| send_to(gr, id, p)).is_some_and(|to| loaded.holds(to.space, to.pos));
+                let blocked = !current && e.package_blocked.keys().any(|&p| send_to(gr, id, p).is_some_and(|to| loaded.holds(to.space, to.pos)));
+                (current || blocked).then_some((id, blocked))
+            })
+            .collect();
+        let mut far_sent = 0;
+        for (a, blocked) in far {
+            if g.is_dead(a) || !g.present(a) || g.awareness.state(a).in_combat() {
+                continue;
+            }
+            if blocked {
+                let _ = g.unblock_packages_of(a);
+            }
+            let Some(package) = g.extra.get(&a).and_then(|e| e.current_package.filter(|_| !e.package_goal_met)) else { continue };
+            let Some(to) = send_to(g, a, package).filter(|to| loaded.holds(to.space, to.pos)) else { continue };
+            let cell = match to.space {
+                Space::Interior(c) => Some(FormId(c)),
+                Space::World(w) => g.world.placed.world_cell_at(FormId(w), to.pos),
+            };
+            let heading = g.world.peek(a).map_or(0.0, |st| st.rot[2]);
+            sent.push((a, cell, to.pos, heading));
+            far_sent += 1;
+        }
+        if far_sent > 0 {
+            crate::info!("NPC AI: {far_sent} actor(s) on a trip here from far off put where they were going");
+        }
         for (a, cell, pos, heading) in sent {
+            crate::info!("NPC AI: {} reaches the end of its trip ({:08X}) while out of sight", g.data.name(a), a.0);
             let _ = g.set_actor_place(a, cell, pos, heading);
         }
         for a in &gone {
@@ -559,7 +617,7 @@ impl GameAi {
             // Include packages left blocked by an older save with the smaller graph.
             let current = extra.current_package.filter(|_| !extra.package_goal_met);
             for package in current.iter().chain(extra.package_blocked.keys()) {
-                let Some(def) = g.package_def(package).filter(|d| d.ty == PackageType::Travel) else { continue };
+                let Some(def) = g.package_def(package).filter(|d| matches!(d.ty, PackageType::Travel | PackageType::Escort)) else { continue };
                 let dest = match def.location.map(|l| l.kind) {
                     Some(LocationKind::NearReference(r)) => r,
                     Some(LocationKind::NearLinked) => g.world.placed.get(id).and_then(|r| r.linked),

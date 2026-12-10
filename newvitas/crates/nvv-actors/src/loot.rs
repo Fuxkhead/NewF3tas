@@ -235,7 +235,10 @@ pub fn cook_terminals(lo: &LoadOrder, schema: &fnv_esm::Schema, ix: &fnv_world::
         if forms.sig(FormId(base)) != Some(*b"TERM") {
             continue;
         }
-        if p.flags & (fnv_world::placed::ref_flags::DELETED | fnv_world::placed::ref_flags::INITIALLY_DISABLED) != 0 {
+        // Initially disabled ones too: a script enables them (Tranquility Lane's Failsafe
+        // terminal, MQ04FailsafeObject1Script), and the Vita offers only those the game has
+        // enabled (2026-12-10).
+        if p.flags & fnv_world::placed::ref_flags::DELETED != 0 {
             continue;
         }
         let name = forms.get(FormId(base)).and_then(|b| b.name.clone()).unwrap_or_else(|| "Terminal".into()).trim().replace(' ', "_");
@@ -274,7 +277,18 @@ pub fn cook_activators(lo: &LoadOrder, schema: &fnv_esm::Schema, ix: &fnv_world:
         if p.flags & fnv_world::placed::ref_flags::DELETED != 0 {
             continue;
         }
-        let Some(name) = forms.get(FormId(base)).and_then(|b| b.name.clone()).map(|n| n.trim().to_string()).filter(|n| !n.is_empty()) else { continue };
+        let b = forms.get(FormId(base));
+        let named = b.and_then(|b| b.name.clone()).map(|n| n.trim().to_string()).filter(|n| !n.is_empty());
+        // A talking activator without a name of its own is talked to all the same when its
+        // Editor ID says it is an intercom or a speaker box (Fallout 3's leave theirs blank
+        // for the original's "Talk" prompt) [hypothesis: GNR's front-door intercom was not
+        // in this list, playtest 2026-12-09].
+        let talks = |e: &str| {
+            let e = e.to_ascii_lowercase();
+            e.contains("intercom") || e.contains("speaker")
+        };
+        let unnamed_talker = b.filter(|b| &b.sig == b"TACT").and_then(|b| b.edid.as_deref()).is_some_and(talks);
+        let Some(name) = named.or_else(|| unnamed_talker.then(|| "Intercom".to_string())) else { continue };
         text += &format!("{r:08X} {place} {:.0} {:.0} {:.0} {}
 ", p.position[0], p.position[1], p.position[2], name.replace(' ', "_"));
         n += 1;

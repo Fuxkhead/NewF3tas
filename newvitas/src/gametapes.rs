@@ -131,6 +131,17 @@ impl GameLayer {
         Some((info.0, song, said))
     }
 
+    /// A save from before the stations' lines on the air were kept: Galaxy News Radio's
+    /// count of songs played is put back to none. The station was started afresh at each
+    /// load, and when that cut it off between its songs (only the third song of a run puts
+    /// the count back, RadioGNRMusic2) every song after "And now... some music" wanted a
+    /// count of 0 and none was ever played again (Fallout3.esm RadioGNRScript, 2026-12-10).
+    pub fn radio_old_save_repair(&mut self) -> bool {
+        let GameLayer::Running(g, ..) = self else { return false };
+        let ctx = fnv_game::game::RunCtx { self_ref: None, action_ref: None, quest: None };
+        g.run_source("set RadioGalaxyNewsQuest.SongsPlayed to 0\nset RadioGalaxyNewsQuest.SongIntro to 0", ctx).is_ok()
+    }
+
     /// The player tuned the Pip-Boy to `station` (None: off): the game's Pip-Boy radio
     /// follows (the conversations scripts start on the station are heard on it). The
     /// station is kept while off, as the game does.

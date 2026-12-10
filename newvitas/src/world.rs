@@ -60,6 +60,8 @@ const EYE_HEIGHT: f32 = 110.0;
 /// Interiors whose cooked file is larger than this make room by freeing the exterior first.
 /// Seconds between autosaves.
 const SAVE_EVERY: f32 = 60.0;
+/// Over this much heap in use (MiB, of 300) the autosave waits (`World::autosave`).
+const AUTOSAVE_HEAP_MIB: f32 = 278.0;
 
 const BIG_INTERIOR_BYTES: u64 = 12 * 1024 * 1024;
 /// The Pip-Boy's local map: units from its middle to its edges indoors and outdoors; indoors
@@ -155,6 +157,9 @@ pub struct World {
     /// Where CIRCLE jumps: the map markers from `places.txt` (name, x, y), else PLACES.
     places: Vec<(String, f32, f32)>,
     interiors: Option<InteriorData>,
+    /// Where each door of `interiors` is picked (`World::door_picks`): its reference, or for
+    /// a door whose model hangs far off its reference, the spot in front of it.
+    door_pick: Vec<Vec3>,
     /// The Mojave's climate (sunrise, sunset, weathers) kept while another worldspace's is
     /// in use.
     mojave_climate: Option<((f32, f32), (f32, f32), Vec<nvv_cooked::sky::Choice>)>,
@@ -408,6 +413,15 @@ pub struct World {
     /// NVForever's "would a attack b" for the pairs the NPC sight round asked, with when:
     /// asked again after NPC_SIGHT_KEEP seconds.
     would_fight: HashMap<(u32, u32), (bool, f32)>,
+    /// Diagnostic: the last AI package logged for a nearby actor (`GameLayer::package_debug`),
+    /// so a change is only logged once (a scripted scene's package racing a nearby actor's
+    /// own hostility, Amata's farewell at the Vault 101 exit, 2026-12-10).
+    pkg_logged: HashMap<u32, String>,
+    /// `Combat::immobile` has been filled from the game's placed actors.
+    immobile_read: bool,
+    /// The save loaded had no stations' lines on the air (`GameLayer::radio_old_save_repair`
+    /// once the game runs).
+    radio_repair: bool,
     /// Actors the game created (`crate::gamespawns`): the template each base is cooked as
     /// (its index in the actors), the slot each created reference was given, the slots
     /// free again, seconds to the next look, and the bases with no template (told once).
@@ -1565,6 +1579,7 @@ pub fn load() -> Option<World> {
         use_fire: std::collections::HashMap::new(),
         mojave_climate: None,
         interiors,
+        door_pick: Vec::new(),
         world: start_world,
         worlds: nvv_cooked::worlds::load(Path::new(config::cooked_dir())),
         inside: None,
@@ -1722,6 +1737,9 @@ pub fn load() -> Option<World> {
         detect_measured_at: -100.0,
         detect_settled: true,
         would_fight: HashMap::new(),
+        pkg_logged: HashMap::new(),
+        immobile_read: false,
+        radio_repair: false,
         spawn_templates: HashMap::new(),
         props: crate::gamespawns::read_props(Path::new(config::cooked_dir())),
         prop_objects: Vec::new(),
@@ -2582,6 +2600,12 @@ impl World {
                 if back > 0 {
                     crate::info!("Map: {back} found locations back from NVForever's save");
                 }
+                if cont && self.game.vault112_welcome_repair() {
+                    crate::info!("Vault 112: the greeter's welcome was said but its end script never ran (a save mid-line): the jumpsuit given and MQ03 set to 65 now");
+                }
+                if std::mem::take(&mut self.radio_repair) && cont && self.game.radio_old_save_repair() {
+                    crate::info!("Radio: a save without its stations' lines on the air: Galaxy News Radio's song count put back to 0");
+                }
                 let (running, shown) = self.game.quest_counts();
                 crate::info!("Game layer: {running} quests running, {shown} with an objective shown (the Pip-Boy's Quests page)");
                 self.game_choice = None;
@@ -2614,6 +2638,22 @@ impl World {
                 // Leaving the open air: where, for the map, the radio, the weather.
                 if self.inside.is_none() {
                     self.outside = self.to_mojave(self.world, self.body.pos);
+                }
+                // Moved while seated: the seat is left where it was, the player stands where
+                // the script put them. Before, getting up later put the player back at the
+                // seat's spot in the new place: Vault 112's pod sent them into Tranquility
+                // Lane still seated, and getting up dropped them at the vault's coordinates,
+                // outside Tranquility Lane's map (2026-12-10).
+                if let Some((k, _)) = self.seated.take() {
+                    self.seat_move = None;
+                    self.game.set_player_furniture(None);
+                    if let Some(v) = self.seat_view.take() {
+                        self.third_person = v;
+                    }
+                    if let Some(b) = self.player_body.as_mut() {
+                        b.set_furniture(None);
+                    }
+                    crate::info!("Left {} (a script moved the player)", self.seats.get(k).map_or("the seat", |t| t.5.as_str()));
                 }
                 self.enter(to, m.feet, m.rot_z);
             }
@@ -3682,6 +3722,9 @@ impl World {
         let next: Option<nvv_game::radio::NextLine> = if running { Some(&mut next) } else { None };
         let was_tuned = self.radio.tuned;
         if let Some(l) = self.radio.update(real_dt, rpos, outside, &spawn_job, next) {
+            crate::info!("{l}");
+        }
+        for l in self.radio.take_notes() {
             crate::info!("{l}");
         }
         if self.radio.tuned != was_tuned {
@@ -5139,6 +5182,9 @@ impl World {
             } else {
                 self.combat.peaceful.insert(b.r);
             }
+            if self.game.is_immobile(b.r) {
+                self.combat.immobile.insert(b.r);
+            }
             let mut walks = false;
             if let (Some(gai), Some(g)) = (self.gai.as_mut(), self.game.game_mut()) {
                 if no_walk {
@@ -5502,6 +5548,15 @@ impl World {
                 let a = a.borrow();
                 gai.cannot_walk = a.placed.iter().enumerate().filter(|(i, p)| p.run.is_none() && a.walk.get(*i).is_none_or(|w| w.is_none())).map(|(_, p)| p.form_id).collect();
                 crate::info!("NPC AI: {} placed actors have no walk or run clip and stay put (ravens, turrets...)", gai.cannot_walk.len());
+            }
+        }
+        // Immobile creatures (turrets) are not walked by the fight either (`Combat::immobile`).
+        if !self.immobile_read && self.game.running() {
+            if let Some(a) = &self.actors {
+                let ids: Vec<u32> = a.borrow().placed.iter().map(|p| p.form_id).collect();
+                self.combat.immobile = ids.into_iter().filter(|&r| self.game.is_immobile(r)).collect();
+                self.immobile_read = true;
+                crate::info!("NPC AI: {} placed actors are Immobile (turrets): the fight does not move them", self.combat.immobile.len());
             }
         }
         self.follow_teammates();
@@ -7808,6 +7863,11 @@ impl World {
         }
         if let Some(k) = self.seat.filter(|_| free && self.activator.is_none() && pressed & SCE_CTRL_CROSS != 0) {
             let (r, entry, heading, marker, name) = (self.seats[k].0, self.seats[k].2, self.seats[k].3, self.seats[k].4, self.seats[k].5.clone());
+            // Its script decides first (Vault 112's pod wants the jumpsuit on).
+            if !self.game.seat_activation(r) {
+                crate::info!("{name} ({r:08X}): its script did not let the player sit");
+                return pressed & !SCE_CTRL_CROSS;
+            }
             self.seated = Some((k, self.body.pos));
             // Where getting on leaves the body and how it turns (the player's own clips,
             // cooked; else the chairs' table), and the loop on the third-person body, seen
@@ -8517,6 +8577,9 @@ impl World {
                         self.live = Some(LiveTalk { actor: i, npc, name, sel: 0, said: String::new(), hits: Vec::new(), offered: 0 });
                     } else {
                         crate::info!("{name} said a greeting (no conversation)");
+                        for l in self.game.explain_greeting(npc).into_iter().take(40) {
+                            crate::info!("  greeting: {l}");
+                        }
                     }
                     return;
                 }
@@ -14387,6 +14450,7 @@ impl World {
             skills: Some((self.progress.points, self.xp_rules.skills.iter().map(|s| s.1).collect())),
             hotkeys: self.hotkeys,
             radio: self.radio.tuned.map(|i| self.radio.stations[i].edid.clone()),
+            on_air: self.radio.on_air(),
             active_quest: self.pipboy.active_quest.clone(),
             weapons: (self.gun.def.id != 0).then(|| (self.gun.def.id, self.carried.iter().map(|(id, _)| (*id, if *id == self.gun.def.id { self.gun.mag } else { self.mags.get(id).copied().unwrap_or(0) })).collect())),
             ammo: self.items.ammo.iter().map(|(k, n)| (k.clone(), *n)).collect(),
@@ -14509,6 +14573,37 @@ impl World {
             return;
         }
         self.save_timer = SAVE_EVERY;
+        // An autosave takes 5-7 MiB of heap while it writes: with the heap near its end it
+        // is put off (Tale of Two Wastelands ran out of memory at 289.7 of 300 MiB after a
+        // 25-minute session of autosaves taking it to 295.7, 2026-12-10).
+        // Not while someone says a Goodbye greeting to the player: its end script runs when
+        // it is over, and a save in between keeps it said and never run (Vault 112's
+        // welcome, which gives the jumpsuit, 2026-12-10).
+        if self.game.greeting_player() {
+            self.save_timer = 5.0;
+            return;
+        }
+        // Not while a place is still coming in: the save's 5-7 MiB on top of the cell's
+        // loading ran the heap out (282 -> 287.6 MiB saving at Project Purity's door, then
+        // 2 MiB for PPurity03 not given, 2026-12-10).
+        if self.travel_loading.is_some() || self.inside.as_ref().is_some_and(|i| !i.3) {
+            self.save_timer = 1.0;
+            return;
+        }
+        let mut heap = crate::log::heap_now();
+        if heap > AUTOSAVE_HEAP_MIB - 12.0 {
+            let freed = self.sound.shrink();
+            if freed > 0 {
+                let now = crate::log::heap_now();
+                crate::info!("Autosave: heap {heap:.1} MiB, {:.1} MiB of decoded sounds let go first (now {now:.1})", freed as f32 / 1048576.0);
+                heap = now;
+            }
+        }
+        if heap > AUTOSAVE_HEAP_MIB {
+            self.save_timer = 20.0;
+            crate::warn!("Autosave put off: heap {heap:.1} MiB in use (over {AUTOSAVE_HEAP_MIB:.0})");
+            return;
+        }
         self.write_slot(nvv_game::saves::Kind::Auto, true);
     }
 
@@ -15082,6 +15177,9 @@ impl World {
         self.combat.kills = sv.kills;
         self.pipboy.set_found(&sv.found);
         self.pipboy.active_quest = sv.active_quest.clone();
+        self.radio.resume(&sv.on_air);
+        // Done once the saved game runs (it is restored after this).
+        self.radio_repair = sv.on_air.is_empty() && self.radio.stations.iter().any(|s| s.edid == "RadioGalaxyNews");
         if let Some(edid) = &sv.radio {
             let i = self.radio.stations.iter().position(|s| &s.edid == edid);
             self.radio.tune(i);
@@ -15159,17 +15257,24 @@ impl World {
         );
     }
 
+    /// The player's own sounds kept decoded for good, its weapon's aside (impacts,
+    /// footsteps, the menus, the Stimpak).
+    fn player_sound_files(&self) -> Vec<String> {
+        let mut files: Vec<String> = (1..=4).map(|k| format!("sound/gun_fire_{k}.wav")).collect();
+        files.extend((1..=3).map(|k| format!("sound/impact_flesh_{k}.wav")));
+        files.extend(["menu_focus", "menu_ok", "menu_cancel"].map(|s| format!("sound/{s}_1.wav")));
+        files.extend(self.sound.footstep_files(&["Dirt", "ConcSolid"]));
+        files.extend(self.loot.stimpak.sound.clone());
+        files
+    }
+
     /// The sounds the player makes, decoded now (the weapon, impacts, footsteps, the
     /// Stimpak); the rest decode on workers when first wanted.
     fn preload_sounds(&mut self) {
         self.sound.spawn = Some(spawn_job);
         let t = crate::now_us();
         let mut files: Vec<String> = self.gun.def.sounds.values().flatten().cloned().collect();
-        files.extend((1..=4).map(|k| format!("sound/gun_fire_{k}.wav")));
-        files.extend((1..=3).map(|k| format!("sound/impact_flesh_{k}.wav")));
-        files.extend(["menu_focus", "menu_ok", "menu_cancel"].map(|s| format!("sound/{s}_1.wav")));
-        files.extend(self.sound.footstep_files(&["Dirt", "ConcSolid"]));
-        files.extend(self.loot.stimpak.sound.clone());
+        files.extend(self.player_sound_files());
         files.sort();
         files.dedup();
         // On the workers: 51 files took 2.6 s of boot on the main thread (observed 2026-11-28).
@@ -15219,9 +15324,13 @@ impl World {
             for i in 0..a.placed.len() {
                 if let Some(g) = arms.gun_of(a.placed[i].form_id) {
                     a.held.insert(i, g.model.clone());
-                    // Running with the weapon held (the weapon type's own run).
+                    // Running with the weapon held (the weapon type's own run), for people:
+                    // a creature (a super mutant) keeps its own run, which the human run
+                    // retargeted replaced with a man's stride (2026-12-10).
                     if let Some(r) = &g.run_clip {
-                        a.placed[i].run = Some(r.clone());
+                        if a.placed[i].skeleton == nvv_render::actors::human_skeleton() {
+                            a.placed[i].run = Some(r.clone());
+                        }
                     }
                     in_hand += 1;
                 }
@@ -15292,6 +15401,7 @@ impl World {
             aim_clip: clip("tp_aim"),
             attack_clip: clip("tp_attack"),
             run_clip: clip("tp_fastforward"),
+            prefix: def.prefix.clone(),
             paced: true,
             automatic: stats.automatic,
             fire_rate: stats.fire_rate,
@@ -15376,6 +15486,8 @@ impl World {
                 .iter()
                 .map(|&k| (k, &self.terminals[k]))
                 .filter(|(_, t)| t.1 == here)
+                // Only those the game has enabled (a disabled one waits for its script).
+                .filter(|(_, t)| self.game.ref_enabled_known(t.0).unwrap_or(true))
                 .filter_map(|(k, t)| {
                     let _ = (feet, flat);
                     pick_capsule(eye, view, t.2, t.2 + Vec3::Z * 110.0, 35.0, PICK_REACH).map(|d| (k, d))
@@ -15668,6 +15780,11 @@ impl World {
         crate::info!("Weapon: swap took model {:.0} ms, first-person {:.0} ms, third-person {:.0} ms", t_model as f32 / 1000.0, t_hands as f32 / 1000.0, t_body as f32 / 1000.0);
         let files: Vec<String> = g.def.sounds.values().flatten().cloned().collect();
         self.sound.preload_async(&files);
+        // The sounds of the weapon put away are no longer kept for good (the player's own
+        // sounds, pinned at boot, stay: they are not the old weapon's).
+        let boot = self.player_sound_files();
+        let old: Vec<String> = self.gun.def.sounds.values().flatten().filter(|f| !files.contains(f) && !boot.contains(f)).cloned().collect();
+        self.sound.unpin(&old);
         crate::info!(
             "Weapon: {} in hand ({} damage, {}/{} rounds, {} left of {}, type {}) in {:.0} ms",
             g.def.name,
@@ -15822,6 +15939,7 @@ impl World {
                     r.open();
                 }
                 crate::info!("Pip-Boy open ({} of {} locations found)", self.pipboy.found_count(), self.pipboy.markers.len());
+                self.radio_report();
                 return 0;
             }
             return pressed;
@@ -16094,6 +16212,26 @@ impl World {
         for l in self.detect_log.drain(..) {
             crate::info!("{l}");
         }
+        // Diagnostic: a nearby actor's AI package, logged once per change (a scripted
+        // scene's package racing a nearby actor's own hostility, 2026-12-10).
+        for p in &self.detect_people {
+            let Some(dbg) = self.game.package_debug(p.id) else { continue };
+            if self.pkg_logged.get(&p.id) != Some(&dbg) {
+                let name = self.ai_index.get(&p.id).copied().and_then(|i| Some(self.actors.as_ref()?.borrow().placed[i].name.clone())).unwrap_or_default();
+                crate::info!("NPC AI: {name} ({:08X}) package now {dbg}", p.id);
+                self.pkg_logged.insert(p.id, dbg);
+            }
+        }
+        let mut calmed = calmed;
+        let mut repaired = Vec::new();
+        for (r, line) in self.game.tunnel_snakes_repair() {
+            crate::info!("{line}");
+            if !calmed.contains(&r) {
+                calmed.push(r);
+            }
+            repaired.push(r);
+        }
+        let fighting: Vec<(u32, bool)> = fighting.into_iter().filter(|(r, _)| !repaired.contains(r)).collect();
         // Those the game told to stop fighting: out of New Vitas's fight, back to their
         // packages (the AI takes them up again where they stand). Before, a fight once
         // taken up never ended: Butch and the Tunnel Snakes went on after the script
@@ -16525,6 +16663,9 @@ impl World {
         const REACH: f32 = 150.0;
         const CLEAR: f32 = 130.0;
         const SHUT_AFTER: f32 = 2.0;
+        // How far to the side of an NPC's walk a door may be and still open for it: half a
+        // door's width and a little (a door's reference sits at its middle or its hinge).
+        const NPC_DOOR_SIDE: f32 = 72.0;
         if !self.game.running() || self.actors.is_none() {
             return;
         }
@@ -16577,9 +16718,19 @@ impl World {
         // door, a party guest, does not open it; a guard running at it does).
         let last = std::mem::take(&mut self.npc_door_seen);
         self.npc_door_seen = walkers.iter().copied().collect();
+        // Only a door straight ahead on its walk: within NPC_DOOR_SIDE of the line it walks
+        // along, in front of it. Before, any door on the half of the room it faced swung
+        // open as an NPC walked past it (owner's request, 2026-12-10).
         let coming = |r: u32, p: Vec3, at: Vec3| last.get(&r).is_some_and(|&q| {
             let step = (p - q).truncate();
-            step.length() > 2.0 && step.dot((at - p).truncate()) > 0.0
+            let len = step.length();
+            if len <= 2.0 {
+                return false;
+            }
+            let dir = step / len;
+            let to = (at - p).truncate();
+            let ahead = dir.dot(to);
+            ahead > 0.0 && (to - dir * ahead).length() < NPC_DOOR_SIDE
         });
         // Farther ahead the faster one comes (its speed over 0.6 s more): a guard running at
         // a door was through it before it swung open at 150 units (2026-12-06).
@@ -16755,10 +16906,46 @@ impl World {
         }
     }
 
+    /// Logs each radio station and why the Pip-Boy lists it or not (its map, its range, the
+    /// game enabling its reference, a programme), for stations missing from the RADIO tab.
+    fn radio_report(&self) {
+        let (pos, outside, running) = (self.radio_pos(), self.inside.is_none(), self.game.running());
+        let r = &self.radio;
+        let heard = r.audible(pos, outside);
+        let listed = self.radio_listed();
+        let mut parts = Vec::new();
+        for (i, s) in r.stations.iter().enumerate() {
+            let why = if listed.contains(&i) {
+                "listed".to_string()
+            } else if s.family.is_some_and(|f| f != r.family) {
+                format!("another map ({:08X}, here {:08X})", s.family.unwrap_or(0), r.family)
+            } else if !heard.contains(&i) {
+                format!("out of range ({:.0} of {:.0}{})", s.pos.truncate().distance(pos.truncate()), s.radius, if outside { "" } else { ", from where the player went in" })
+            } else if running && s.reference != 0 {
+                format!("reference {:08X} not enabled by the game", s.reference)
+            } else {
+                "no programme cooked".to_string()
+            };
+            parts.push(format!("{} [{}, world {:08X}]: {why}", s.name, s.edid, s.world));
+        }
+        crate::info!("Radio stations here: {}", parts.join("; "));
+    }
+
     fn radio_listed(&self) -> Vec<usize> {
         let (pos, outside, running) = (self.radio_pos(), self.inside.is_none(), self.game.running());
         let r = &self.radio;
-        r.audible(pos, outside).into_iter().filter(|&i| if running && r.stations[i].reference != 0 { self.game.ref_enabled(r.stations[i].reference) } else { r.has_programme(i) }).collect()
+        let mut names: Vec<&str> = Vec::new();
+        // One of a name: a station placed twice (Galaxy News Radio) is listed once.
+        r.audible(pos, outside)
+            .into_iter()
+            .filter(|&i| if running && r.stations[i].reference != 0 { self.game.ref_enabled(r.stations[i].reference) } else { r.has_programme(i) })
+            .filter(|&i| {
+                let n = r.stations[i].name.as_str();
+                let new = !names.contains(&n);
+                names.push(n);
+                new
+            })
+            .collect()
     }
 
     /// Where the radio is heard from, on the map the player is on; each station is heard
@@ -16771,9 +16958,32 @@ impl World {
     /// a station outdoors is heard on its worldspace's map, one indoors (or from an older
     /// cook) on the Mojave's as before.
     fn place_radio_stations(&mut self) {
-        let worlds: Vec<(u32, Vec3)> = self.radio.stations.iter().map(|s| (s.world, s.pos)).collect();
-        for (k, (w, pos)) in worlds.into_iter().enumerate() {
-            let (family, at) = if w == 0 { (WASTELAND_NV, pos) } else { (self.worlds.iter().find(|i| i.id == w).map_or(WASTELAND_NV, |i| i.root), self.to_mojave(w, pos)) };
+        let worlds: Vec<(u32, Vec3, u32)> = self.radio.stations.iter().map(|s| (s.world, s.pos, s.reference)).collect();
+        let cooked: Vec<u32> = self.radio.stations.iter().map(|s| s.cooked_family).collect();
+        // A station placed indoors (Enclave Radio, Agatha's, Radio 101): the map of its
+        // plugin's stations placed outdoors (Fallout 3's in the Capital Wasteland under
+        // TTW), the Mojave's when its plugin has none there or one is the Mojave's.
+        let mut plugin_map: HashMap<u8, u32> = HashMap::new();
+        for &(w, _, r) in &worlds {
+            if w == 0 || r == 0 {
+                continue;
+            }
+            let fam = self.worlds.iter().find(|i| i.id == w).map_or(WASTELAND_NV, |i| i.root);
+            let e = plugin_map.entry((r >> 24) as u8).or_insert(fam);
+            if fam == WASTELAND_NV {
+                *e = WASTELAND_NV;
+            }
+        }
+        for (k, (w, pos, r)) in worlds.into_iter().enumerate() {
+            let (family, at) = if w == 0 && cooked[k] != 0 {
+                // The cooker's answer from the station's plugin (Enclave Radio: placed only
+                // inside, its plugin's map was guessed as the Mojave's, 2026-12-10).
+                (self.worlds.iter().find(|i| i.id == cooked[k]).map_or(cooked[k], |i| i.root), pos)
+            } else if w == 0 {
+                (plugin_map.get(&((r >> 24) as u8)).copied().filter(|_| r != 0).unwrap_or(WASTELAND_NV), pos)
+            } else {
+                (self.worlds.iter().find(|i| i.id == w).map_or(WASTELAND_NV, |i| i.root), self.to_mojave(w, pos))
+            };
             let s = &mut self.radio.stations[k];
             s.family = Some(family);
             s.pos = at;
@@ -16917,8 +17127,54 @@ impl World {
         }
     }
 
+    /// Where each cooked door is picked, worked out once: its reference, or, when the door's
+    /// model hangs far from its reference, the spot in front of it. Such a door is found by
+    /// its pair (the door that leads back): where the pair drops the player is beside the
+    /// door's real model, the player facing away from it. Project Purity's pipe grate
+    /// (MQ05ExDoor01Ref, Dungeons\Pipe\LPipeExtDoor01.NIF) has its reference 1,470 units
+    /// above its grate and 450 aside: picked at its reference, it was out of reach, and the
+    /// player stood in the pipe with no way back to the control room (2026-12-10).
+    fn door_picks(&mut self) {
+        let Some(data) = &self.interiors else { return };
+        if self.door_pick.len() == data.doors.len() {
+            return;
+        }
+        let mut by_way: HashMap<(nvv_cooked::interiors::Place, nvv_cooked::interiors::Place), Vec<usize>> = HashMap::new();
+        for (i, d) in data.doors.iter().enumerate() {
+            by_way.entry((d.at, d.to)).or_default().push(i);
+        }
+        let mut moved = 0;
+        self.door_pick = data
+            .doors
+            .iter()
+            .map(|d| {
+                let at = Vec3::from(d.pos);
+                // The pair: a door back from where this one leads, standing where this one
+                // drops the player.
+                let pair = by_way.get(&(d.to, d.at)).into_iter().flatten().map(|&j| &data.doors[j]).min_by(|a, b| {
+                    let da = Vec3::from(a.pos).distance(Vec3::from(d.dest_pos));
+                    let db = Vec3::from(b.pos).distance(Vec3::from(d.dest_pos));
+                    da.total_cmp(&db)
+                });
+                let Some(e) = pair.filter(|e| Vec3::from(e.pos).distance(Vec3::from(d.dest_pos)) < 512.0) else { return at };
+                let arrive = Vec3::from(e.dest_pos);
+                if arrive.distance(at) < 600.0 {
+                    return at;
+                }
+                moved += 1;
+                // Behind the player as it arrives (facing out of the door), on the ground.
+                let back = Vec3::new(e.dest_rot_z.sin(), e.dest_rot_z.cos(), 0.0);
+                arrive - back * 90.0 - Vec3::Z * 20.0
+            })
+            .collect();
+        if moved > 0 {
+            crate::info!("Doors: {moved} picked in front of their model, not at their reference (a model far from it)");
+        }
+    }
+
     /// Finds the door in reach (logs it when it changes) and goes through it on `open`.
     fn check_doors(&mut self, open: bool) {
+        self.door_picks();
         let Some(data) = &self.interiors else { return };
         if self.controls_off[5] {
             self.door = None;
@@ -16934,10 +17190,20 @@ impl World {
             .doors
             .iter()
             .enumerate()
-            .filter(|(_, d)| d.at == here && Vec3::from(d.pos).distance(eye) < DOOR_REACH + 200.0 && !self.game.ref_destroyed(d.form_id) && self.game.ref_enabled(d.form_id))
+            .filter(|(i, d)| {
+                let alt = self.door_pick.get(*i).copied().unwrap_or(Vec3::from(d.pos));
+                d.at == here
+                    && (Vec3::from(d.pos).distance(eye) < DOOR_REACH + 200.0 || alt.distance(eye) < DOOR_REACH + 200.0)
+                    && !self.game.ref_destroyed(d.form_id)
+                    && self.game.ref_enabled(d.form_id)
+            })
             .filter_map(|(i, d)| {
+                // At its reference, and in front of its model when that is elsewhere.
                 let p = Vec3::from(d.pos);
-                pick_capsule(eye, view, p, p + Vec3::Z * 180.0, 55.0, PICK_REACH).map(|t| (i, t))
+                let alt = self.door_pick.get(i).copied().filter(|a| a.distance(p) > 1.0);
+                let at_ref = pick_capsule(eye, view, p, p + Vec3::Z * 180.0, 55.0, PICK_REACH);
+                let at_model = alt.and_then(|a| pick_capsule(eye, view, a, a + Vec3::Z * 180.0, 70.0, PICK_REACH));
+                at_ref.into_iter().chain(at_model).min_by(|a, b| a.total_cmp(b)).map(|t| (i, t))
             })
             .min_by(|a, b| a.1.total_cmp(&b.1))
             .map(|(i, _)| i);

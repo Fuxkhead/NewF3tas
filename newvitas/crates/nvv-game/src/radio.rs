@@ -66,6 +66,9 @@ pub struct Station {
     pub world: u32,
     /// The map family it is heard on (the caller's, from `world`): None, every one.
     pub family: Option<u32>,
+    /// The map an indoor station is heard on, as the cooker worked it out from its plugin
+    /// (`family` lines; 0: none given, the caller decides).
+    pub cooked_family: u32,
     lines: Vec<(String, f32, f32)>,
     /// Start of each line within the loop (seconds).
     starts: Vec<f32>,
@@ -75,6 +78,8 @@ pub struct Station {
     live: Option<Live>,
     /// When a live station with nothing to say asks again.
     retry: f64,
+    /// The line a loaded save had on the air: the programme goes on after it.
+    resume: Option<u32>,
     /// Saying a conversation a script started (`StartRadioConversation`, played by the
     /// caller): its programme waits until it is over.
     held: bool,
@@ -114,6 +119,8 @@ pub struct Radio {
     pub stations: Vec<Station>,
     /// The songs a live station may play, by line: (file, seconds, gain).
     songs: HashMap<u32, (String, f32, f32)>,
+    /// Lines for the log since the last [`Radio::take_notes`] (the songs live stations pick).
+    notes: Vec<String>,
     mixer: Shared,
     dir: PathBuf,
     /// Seconds since the game started.
@@ -132,6 +139,7 @@ impl Radio {
     pub fn parse(text: &str, dir: &Path, mixer: Shared) -> Radio {
         let mut stations: Vec<Station> = Vec::new();
         let mut songs = HashMap::new();
+        let mut alts: Vec<(usize, u32, u32, Vec3, f32)> = Vec::new();
         for l in text.lines() {
             let f: Vec<&str> = l.split_whitespace().collect();
             match f.first().copied() {
@@ -145,12 +153,14 @@ impl Radio {
                         reference: 0,
                         world: 0,
                         family: None,
+                        cooked_family: 0,
                         lines: Vec::new(),
                         starts: Vec::new(),
                         total: 0.0,
                         offset: 0.0,
                         live: None,
                         retry: 0.0,
+                        resume: None,
                         held: false,
                     });
                 }
@@ -167,10 +177,24 @@ impl Radio {
                         s.reference = r;
                     }
                 }
+                // `alt <n> <reference> <worldspace> <x> <y> <z> <radius>`: station n placed
+                // again (made a station of its own below, the same programme).
+                Some("alt") if f.len() >= 8 => {
+                    if let (Ok(n), Ok(r), Ok(w)) = (f[1].parse::<usize>(), u32::from_str_radix(f[2], 16), u32::from_str_radix(f[3], 16)) {
+                        let v = |i: usize| f[i].parse::<f32>().unwrap_or(0.0);
+                        alts.push((n, r, w, Vec3::new(v(4), v(5), v(6)), v(7)));
+                    }
+                }
                 // `world <n> <worldspace, hex>`: where station n stands (0 indoors).
                 Some("world") if f.len() >= 3 => {
                     if let (Some(s), Ok(w)) = (f[1].parse::<usize>().ok().and_then(|n| stations.get_mut(n)), u32::from_str_radix(f[2], 16)) {
                         s.world = w;
+                    }
+                }
+                // `family <n> <worldspace, hex>`: the map station n, placed indoors, is heard on.
+                Some("family") if f.len() >= 3 => {
+                    if let (Some(s), Ok(w)) = (f[1].parse::<usize>().ok().and_then(|n| stations.get_mut(n)), u32::from_str_radix(f[2], 16)) {
+                        s.cooked_family = w;
                     }
                 }
                 // `song <line, hex> <file> <seconds> <gain>`.
@@ -182,10 +206,35 @@ impl Radio {
                 _ => {}
             }
         }
+        // Each other placing: a copy of its station with that reference, place and range
+        // (the Pip-Boy lists one of a name: the one heard and enabled).
+        for (n, r, w, pos, radius) in alts {
+            if let Some(src) = stations.get(n) {
+                let c = Station {
+                    edid: src.edid.clone(),
+                    name: src.name.clone(),
+                    pos,
+                    radius,
+                    reference: r,
+                    world: w,
+                    family: None,
+                    cooked_family: if w == 0 { src.cooked_family } else { 0 },
+                    lines: src.lines.clone(),
+                    starts: src.starts.clone(),
+                    total: src.total,
+                    offset: 0.0,
+                    live: None,
+                    retry: 0.0,
+                    resume: None,
+                    held: false,
+                };
+                stations.push(c);
+            }
+        }
         for (k, s) in stations.iter_mut().enumerate() {
             s.offset = (k as f32 * 977.0) % s.total.max(1.0);
         }
-        Radio { stations, songs, mixer, dir: dir.to_path_buf(), clock: 0.0, tuned: None, family: 0, line: None, id: Default::default(), generation: Default::default() }
+        Radio { stations, songs, notes: Vec::new(), mixer, dir: dir.to_path_buf(), clock: 0.0, tuned: None, family: 0, line: None, id: Default::default(), generation: Default::default() }
     }
 
     /// Reads `radio/stations.txt` under the cooked folder (no stations without it).
@@ -205,7 +254,11 @@ impl Radio {
         if s.family.is_some_and(|f| f != self.family) {
             return false;
         }
-        s.radius <= 0.0 || (outside && s.pos.truncate().distance(pos.truncate()) <= s.radius)
+        // Indoors too, from where the player went in (`pos` is then the last place outside):
+        // the Pip-Boy radio plays in interiors in the original; before, a ranged station
+        // (Galaxy News Radio's weak signal) went silent at every door (2026-12-10).
+        let _ = outside;
+        s.radius <= 0.0 || s.pos.truncate().distance(pos.truncate()) <= s.radius
     }
 
     /// Whether station `i` has a cooked programme (a station quiet in a new game has none:
@@ -260,6 +313,23 @@ impl Radio {
         (reference != 0).then(|| self.stations.iter().position(|s| s.reference == reference)).flatten()
     }
 
+    /// Each live station's line on the air, by its reference (for the save).
+    pub fn on_air(&self) -> Vec<(u32, u32)> {
+        self.stations.iter().filter(|s| s.reference != 0).filter_map(|s| Some((s.reference, s.live.as_ref().map(|l| l.line.info).or(s.resume)?))).collect()
+    }
+
+    /// A loaded save's lines on the air: each station goes on after its own.
+    pub fn resume(&mut self, on_air: &[(u32, u32)]) {
+        for s in self.stations.iter_mut() {
+            s.resume = on_air.iter().find(|(r, _)| *r == s.reference && s.reference != 0).map(|(_, i)| *i);
+        }
+    }
+
+    /// The log lines gathered since the last call.
+    pub fn take_notes(&mut self) -> Vec<String> {
+        std::mem::take(&mut self.notes)
+    }
+
     /// Live station `i` moves on to the lines the game gives it as the ones on the air end.
     fn advance(&mut self, i: usize, next: &mut dyn FnMut(u32, Option<u32>) -> Option<LiveLine>) {
         let clock = self.clock;
@@ -267,17 +337,29 @@ impl Radio {
             let s = &mut self.stations[i];
             let (after, start, seq) = match &s.live {
                 Some(l) => (Some(l.line.info), l.started + (l.line.seconds() + GAP) as f64, l.seq + 1),
-                None => (None, clock, 0),
+                None => (s.resume, clock, 0),
             };
             if clock < start || (s.live.is_none() && clock < s.retry) {
                 return;
             }
             // Far behind (a long pause): it goes on from now.
             let start = if clock - start > 60.0 { clock } else { start };
+            let resumed = self.stations[i].live.is_none() && self.stations[i].resume.take().is_some();
+            let s = &mut self.stations[i];
             match next(s.reference, after) {
                 Some(mut line) => {
+                    if resumed {
+                        self.notes.push(format!("radio: {} goes on after line {:08X} (the save's)", self.stations[i].name, after.unwrap_or(0)));
+                    }
                     if line.song {
                         line.parts = self.songs.get(&line.info).map(|(f, secs, g)| vec![(Some(f.clone()), *secs, *g)]).unwrap_or_default();
+                        // A song the game picked that has no cooked file is skipped at once:
+                        // told, so a DJ promising music and none coming shows why.
+                        if line.parts.is_empty() {
+                            self.notes.push(format!("radio: {} picked song line {:08X}, which has no cooked file (skipped)", self.stations[i].name, line.info));
+                        } else {
+                            self.notes.push(format!("radio: {} picked song line {:08X} ({:.0} s)", self.stations[i].name, line.info, line.seconds()));
+                        }
                     }
                     self.stations[i].live = Some(Live { line, seq, started: start });
                 }

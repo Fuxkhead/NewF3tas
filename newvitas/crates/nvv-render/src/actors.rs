@@ -911,6 +911,31 @@ impl ActorSet {
         }
     }
 
+    /// Lets go of these models and clips, read before and no longer drawn (a weapon put away
+    /// on the player's rigs, which `trim_away` leaves alone): each weapon ever held kept its
+    /// model and its dozen clips in memory for good, and the heap crept up with each change
+    /// (Tale of Two Wastelands, +2-4 MiB a weapon, out of memory after 20 minutes,
+    /// 2026-12-10). One still in use (held elsewhere) or custom stays; one asked for again is
+    /// read again.
+    pub fn forget(&mut self, r: &mut Renderer, models: &[String], anims: &[String]) {
+        for name in models {
+            let drop = self.models.get(name).is_some_and(|m| m.as_ref().is_none_or(|rc| !rc.custom && Rc::strong_count(rc) == 1));
+            if drop {
+                if let Some(Some(rc)) = self.models.remove(name) {
+                    if let Ok(m) = Rc::try_unwrap(rc) {
+                        free_model_rt(r, m);
+                    }
+                }
+            }
+        }
+        for name in anims {
+            let drop = self.anims.get(name).is_some_and(|a| a.as_ref().is_none_or(|rc| Rc::strong_count(rc) == 1));
+            if drop {
+                self.anims.remove(name);
+            }
+        }
+    }
+
     /// Evicts cached disk-backed actor models and distant clips not needed near `(here, camera)`
     /// (called on interior/exterior transitions and worldspace switches). Custom models created
     /// by [`Self::add_model`] and models referenced by active `face`/`cut` overrides are kept.
@@ -1619,7 +1644,27 @@ impl ActorSet {
                 sample_into(&mut local, &a, *t, None, None);
             }
         }
-        Some(compose(sk, &local))
+        // The root node's own transform is the placement's, not added to it (NVForever
+        // world.md §4, as the static models are cooked, `nvv_mesh`): taken back out of
+        // every bone under it. Rivet City's RCSmDoor01 has a root turned 90 degrees (and
+        // its NonAccum node another 90): drawn with both, the doors stood a quarter turn
+        // across their doorways, turned about their middles (2026-12-10).
+        let mut world = compose(sk, &local);
+        let roots: Vec<Option<Affine3A>> = (0..sk.parents.len())
+            .map(|b| {
+                let mut r = b;
+                while let Some(p) = sk.parents[r].filter(|&p| p < r) {
+                    r = p;
+                }
+                (local[r] != Affine3A::IDENTITY).then(|| local[r].inverse())
+            })
+            .collect();
+        for (w, inv) in world.iter_mut().zip(&roots) {
+            if let Some(inv) = inv {
+                *w = *inv * *w;
+            }
+        }
+        Some(world)
     }
 
     /// Animated object `k`'s bones in the world as it is drawn now (its collision follows

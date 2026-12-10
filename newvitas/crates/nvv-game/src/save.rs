@@ -17,6 +17,7 @@
 //! items 3 120                (Stimpaks, caps)
 //! xp 350 2                   (experience, level)
 //! radio RadioNewVegasTA      (the station the Pip-Boy is tuned to)
+//! onair <REF> <INFO>         (each live station's line on the air: its programme goes on)
 //! ammo E_Cell 8              (rounds for other weapons)
 //! taken <REF> <REF> ...      (bodies searched)
 //! actor <REF> x y z rot_z health dead(0/1)
@@ -55,6 +56,11 @@ pub struct SaveGame {
     /// Experience and level (None in a save from before them).
     pub xp: Option<(u32, u32)>,
     pub radio: Option<String>,
+    /// Each live station's line on the air (its reference, the line): the programme goes
+    /// on from it after a load. Before, a load started every station afresh at RadioHello,
+    /// and Galaxy News Radio, cut off between its songs, kept its count of songs played
+    /// and never played music again (2026-12-10).
+    pub on_air: Vec<(u32, u32)>,
     /// The quest the player made active in the Pip-Boy (its name), if one.
     pub active_quest: Option<String>,
     /// The weapon held and the weapons carried with their magazines (None in a save from
@@ -118,6 +124,9 @@ impl SaveGame {
         if let Some(r) = &self.radio {
             t += &format!("radio {r}\n");
         }
+        for (r, i) in &self.on_air {
+            t += &format!("onair {r:08X} {i:08X}\n");
+        }
         if let Some(q) = self.active_quest.as_deref().filter(|q| !q.trim().is_empty()) {
             t += &format!("active {}\n", q.trim());
         }
@@ -171,7 +180,7 @@ impl SaveGame {
             return None;
         }
         let (mut place, mut pos) = (None, None);
-        let mut s = SaveGame { place: Place::Exterior(0), pos: Vec3::ZERO, yaw: 0.0, pitch: 0.0, outside: Vec3::ZERO, hour: 10.0, health: 100.0, mag: 0, reserve: 0, kills: 0, found: Vec::new(), items: None, xp: None, radio: None, active_quest: None, weapons: None, pins: None, skills: None, hotkeys: [None; 8], ammo: Vec::new(), taken: Vec::new(), actors: Vec::new() };
+        let mut s = SaveGame { place: Place::Exterior(0), pos: Vec3::ZERO, yaw: 0.0, pitch: 0.0, outside: Vec3::ZERO, hour: 10.0, health: 100.0, mag: 0, reserve: 0, kills: 0, found: Vec::new(), items: None, xp: None, radio: None, on_air: Vec::new(), active_quest: None, weapons: None, pins: None, skills: None, hotkeys: [None; 8], ammo: Vec::new(), taken: Vec::new(), actors: Vec::new() };
         let mut outside = None;
         for l in lines {
             let f: Vec<&str> = l.split_whitespace().collect();
@@ -200,6 +209,11 @@ impl SaveGame {
                 Some("items") => s.items = Some((f.get(1).and_then(|x| x.parse().ok()).unwrap_or(0), f.get(2).and_then(|x| x.parse().ok()).unwrap_or(0))),
                 Some("xp") => s.xp = Some((f.get(1).and_then(|x| x.parse().ok()).unwrap_or(0), f.get(2).and_then(|x| x.parse().ok()).unwrap_or(1))),
                 Some("radio") => s.radio = f.get(1).map(|x| x.to_string()),
+                Some("onair") => {
+                    if let (Some(r), Some(i)) = (f.get(1).and_then(|x| u32::from_str_radix(x, 16).ok()), f.get(2).and_then(|x| u32::from_str_radix(x, 16).ok())) {
+                        s.on_air.push((r, i));
+                    }
+                }
                 Some("active") => s.active_quest = Some(f[1..].join(" ")).filter(|q| !q.is_empty()),
                 Some("pins") => s.pins = f.get(1).and_then(|x| x.parse().ok()),
                 Some("skills") => {
@@ -280,6 +294,7 @@ mod tests {
             items: Some((3, 120)),
             xp: Some((350, 2)),
             radio: Some("RadioNewVegasTA".into()),
+            on_air: vec![(0x0010_0001, 0x0020_0002)],
             active_quest: Some("Ain't That a Kick in the Head".into()),
             weapons: Some((0x000E_3778, vec![(0x000E_3778, 9), (0x0008_F21A, 7)])),
             pins: Some(7),
