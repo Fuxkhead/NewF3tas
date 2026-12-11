@@ -1125,7 +1125,16 @@ impl GameLayer {
         if flies {
             return None;
         }
-        p.1.explosion.or(chain.explosion).map(|x| x.0)
+        // An explosion named with its master's load order index the record was read under
+        // (Fallout3.esm's 00 for Tale of Two Wastelands' 0A): taken in the projectile's.
+        // PrimeLaserProjectile 0A07D46A named 0007D46B, which is not an explosion, so the
+        // laser set off nothing (2026-12-12).
+        let x = p.1.explosion.or(chain.explosion)?;
+        if cd.forms.explosions.contains_key(&x) {
+            return Some(x.0);
+        }
+        let moved = FormId((p.0 .0 & 0xFF00_0000) | (x.0 & 0x00FF_FFFF));
+        cd.forms.explosions.contains_key(&moved).then_some(moved.0).or(Some(x.0))
     }
 
     /// What [`Self::beam_explosion`] sees of `weapon`, for the log.

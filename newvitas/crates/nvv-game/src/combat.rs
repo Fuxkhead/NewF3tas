@@ -882,14 +882,21 @@ impl Combat {
             self.weapon_attacks.remove(&form);
             actors.full_attack(i, None);
             let gun = gun.filter(|_| special.is_none());
+            // A giant's eyes are high up and it fires as far as its gun reaches: Liberty
+            // Prime looked out from 110 units (his knees) and fired only within 1500, so
+            // he stood before an Enclave soldier 2700 off without a shot and his march
+            // stopped there (2026-12-12) [design: eyes at 1.6 times the bounds' centre
+            // height].
+            let big = actors.bounds(i).filter(|(_, r)| *r > 300.0).map(|(c, _)| (c.z - actors.states[i].pos.z) * 1.6);
+            let eye = big.map_or(GUNMAN_EYE, |e| e.max(GUNMAN_EYE));
             let s = &mut actors.states[i];
             let mut anim_dt = dt;
             // A gunman stands and fires once in range and in sight (close by, always: a
             // gunman next to the player shoots rather than bites).
-            let fire_from = gun.as_ref().map(|g| (g.range * STAND_OFF).min(1500.0));
+            let fire_from = gun.as_ref().map(|g| if big.is_some() { g.range } else { (g.range * STAND_OFF).min(1500.0) });
             let in_sight = match fire_from {
                 Some(_) if dist <= reach * 2.0 => true,
-                Some(d) if dist <= d => sight(s.pos + Vec3::new(0.0, 0.0, GUNMAN_EYE), feet + Vec3::new(0.0, 0.0, 100.0)),
+                Some(d) if dist <= d => sight(s.pos + Vec3::new(0.0, 0.0, eye), feet + Vec3::new(0.0, 0.0, 100.0)),
                 _ => false,
             };
             // The gunman's arms: the weapon held out while it aims, its attack clip for a

@@ -13371,6 +13371,7 @@ impl World {
             x.2 += dt;
         }
         self.impacts.retain(|x| x.2 < x.3);
+        crate::log::sub("fight: impacts");
         for (at, miss) in std::mem::take(&mut self.impact_queue) {
             match miss {
                 None => self.add_impact("organic", at),
@@ -13381,11 +13382,14 @@ impl World {
                 }
             }
         }
+        crate::log::sub("fight: the gun's stats");
         self.sync_gun_if_needed();
         if let Some(cd) = crate::gamecombat::data() {
             self.kick.recover(&cd.tuning, dt);
         }
+        crate::log::sub("fight: the navmesh");
         self.nav.update(self.here(), self.body.pos, &spawn_job);
+        crate::log::sub("fight: the gun");
         let melee_reach = self.gun.def.melee;
         let (pull, reload) = if melee_reach.is_some() { (false, false) } else { (pull, reload) };
         let loaded = self.ammo_pool().first().copied();
@@ -13443,6 +13447,7 @@ impl World {
                 _ => {}
             }
         }
+        crate::log::sub("fight: melee");
         // A melee weapon swings (R: a swing, held: a power attack; a press during a swing
         // chains the next at its clip's `a:` key) and strikes at the clip's `Hit` key,
         // along the view within its reach.
@@ -13496,6 +13501,7 @@ impl World {
         // chain-link) unless its projectile passes Transparent Small; a closed door's
         // moving collision stops it. Before, a shot met any actor in range through walls
         // and windows (Sid shot through his cell's glass, 2026-12-11).
+        crate::log::sub("fight: the shot's lines");
         if shot.is_some() && melee_reach.is_none() {
             const SHOT_REACH: f32 = 6000.0;
             let passes = self.game.shot_passes_small_transparent(self.gun.def.id, loaded);
@@ -13578,7 +13584,10 @@ impl World {
         self.fight_sync_in -= dt;
         if self.fight_sync_in <= 0.0 {
             self.fight_sync_in = 0.5;
-            let movers: Vec<u32> = self.combat.fleeing.keys().chain(self.combat.rivals.keys()).chain(self.combat.arms.hostile.keys()).copied().collect();
+            // Only those it moves (not every hostile actor: their drawn place may be the
+            // cooked one where the game has moved them; all were logged off by
+            // 3.4e38 before the game was up, 2026-12-12).
+            let movers: Vec<u32> = if self.game.running() { self.combat.fleeing.keys().chain(self.combat.rivals.keys()).copied().collect() } else { Vec::new() };
             let mut moved = Vec::new();
             {
                 let a = actors.borrow();
@@ -13591,8 +13600,8 @@ impl World {
                     if s.dead || a.placed[i].place != place {
                         continue;
                     }
-                    let off = self.game.ref_pose(r).map_or(f32::MAX, |(p, _)| Vec3::from(p).distance(s.pos));
-                    if off > 64.0 {
+                    let Some(off) = self.game.ref_pose(r).map(|(p, _)| Vec3::from(p).distance(s.pos)) else { continue };
+                    if off > 64.0 && s.pos.distance(self.body.pos) < nvv_render::actors::ACTOR_DISTANCE {
                         moved.push((r, s.pos.to_array(), s.rot_z, off));
                     }
                 }
