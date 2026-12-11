@@ -15648,6 +15648,16 @@ impl World {
                     }
                 })
                 .filter(|(k, _)| self.game.ref_enabled(self.activators[*k].0))
+                // An animated activator is also picked by its model's box where it stands:
+                // Raven Rock's ZAX panel (RRFEVPanelRef) has its reference 250 units behind
+                // the console the player faces, so after Eden's talk the player stood at
+                // the console, out of the reference's reach, and could not take the FEV
+                // vial (device log 2026-12-11).
+                .chain(
+                    self.objects
+                        .shot(eye, view, PICK_REACH)
+                        .and_then(|(r, d, _)| self.nearby.activators.iter().copied().find(|&k| self.activators[k].0 == r && self.activators[k].1 == here && self.game.ref_enabled(r)).map(|k| (k, d))),
+                )
                 .min_by(|a, b| a.1.total_cmp(&b.1))
                 .map(|(k, _)| k)
         } else {
