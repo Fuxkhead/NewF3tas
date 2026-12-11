@@ -94,13 +94,6 @@ impl GameLayer {
             .collect()
     }
 
-    /// The player's cell and feet as the game has them (before a fast travel).
-    pub fn player_place(&self) -> Option<(Option<u32>, [f32; 3])> {
-        let GameLayer::Running(g, ..) = self else { return None };
-        let p = g.world.peek(FormId::PLAYER_REF)?;
-        Some((p.cell.map(|c| c.0), p.pos))
-    }
-
     /// The teammates (not told to wait) and the actors following the player from near
     /// `from` are put beside the player, as through a load door [NVForever followers.md:
     /// `Game::bring_teammates`]; their names.
