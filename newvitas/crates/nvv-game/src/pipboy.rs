@@ -395,7 +395,7 @@ pub struct RepairRow {
     pub after: f32,
 }
 
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Debug, PartialEq)]
 pub enum Action {
     None,
     Close,
