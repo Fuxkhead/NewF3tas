@@ -16814,7 +16814,27 @@ impl World {
                     .collect()
             }
         };
+        // Fighting actors and where what they fight stands: one held at a shut door by its
+        // collision (`World::fight_frame`) moves no more, so walking at it never shows;
+        // with its foe beyond the door it asks for it. Fawkes stood at a shut door the
+        // whole of Vault 87's fight while the super mutants behind it shot the player
+        // (2026-12-11).
+        let foes: HashMap<u32, Vec3> = {
+            let a = self.actors.as_ref().unwrap().borrow();
+            let feet = self.body.pos;
+            let mut m: HashMap<u32, Vec3> = self.combat.rivals.iter().filter_map(|(&r, &(t, _))| a.states.get(t).map(|st| (r, st.pos))).collect();
+            for (&r, _) in self.combat.arms.hostile.iter() {
+                m.entry(r).or_insert(feet);
+            }
+            m
+        };
         let flat = |a: Vec3, b: Vec3| (a - b).truncate().length();
+        let foe_beyond = |r: u32, p: Vec3, at: Vec3| {
+            foes.get(&r).is_some_and(|&t| {
+                let (to_door, to_foe) = ((at - p).truncate(), (t - p).truncate());
+                to_foe.length() > to_door.length() && to_door.normalize_or_zero().dot(to_foe.normalize_or_zero()) > 0.5
+            })
+        };
         // Walking at the door: moved since the last look, towards it (one standing by a
         // door, a party guest, does not open it; a guard running at it does).
         let last = std::mem::take(&mut self.npc_door_seen);
@@ -16851,7 +16871,10 @@ impl World {
         for &(door, at) in &doors {
             let near: Vec<u32> = walkers
                 .iter()
-                .filter(|(r, p)| (flat(*p, at) < reach(*r, *p) && (p.z - at.z).abs() < 120.0 && coming(*r, *p, at)) || (flat(*p, at) < reach(*r, *p) + 200.0 && on_path(*r, door)))
+                .filter(|(r, p)| {
+                    let close = flat(*p, at) < reach(*r, *p) && (p.z - at.z).abs() < 120.0;
+                    (close && (coming(*r, *p, at) || foe_beyond(*r, *p, at))) || (flat(*p, at) < reach(*r, *p) + 200.0 && on_path(*r, door))
+                })
                 .map(|w| w.0)
                 .collect();
             if self.npc_opened.contains_key(&door) {

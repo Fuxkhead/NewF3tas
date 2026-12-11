@@ -162,11 +162,12 @@ impl GameLayer {
         if !shut {
             return false;
         }
-        // People open doors; creatures do not (a radroach fleeing the player left Vault
-        // 101's room by a door it opened, 2026-12-06), nor one flagged "Can't Open Doors".
+        // Creatures open doors unless flagged "Can't Open Doors" (the radroaches all are:
+        // one fleeing the player had left Vault 101's room by a door, 2026-12-06). Leaving
+        // every creature out kept Fawkes, a creature without the flag, from opening Vault
+        // 87's doors: he walked through them shut (2026-12-11).
         let a = fnv_sim::FormId(actor);
-        let person = fnv_game::functions::base_of(g, a).and_then(|b| g.data.sig(b)).is_some_and(|s| &s == b"NPC_");
-        if !person || g.cant_open_doors(a) {
+        if g.cant_open_doors(a) {
             return false;
         }
         use fnv_game::npc_doors::DoorAnswer;
