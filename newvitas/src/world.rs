@@ -78,8 +78,14 @@ const NIGHT_SCOPE_ISFX: u32 = 0x0008_CD8C;
 /// Seconds an NPC pair's "would attack" answer is kept by the NPC sight round.
 const NPC_SIGHT_KEEP: f32 = 8.0;
 
-/// Below this much free in vitaGL's VRAM pool, indoors, the outside's cells are freed.
-const INSIDE_VRAM_LOW: usize = 12 * 1024 * 1024;
+/// Below this much free in vitaGL's VRAM pool, textures nothing draws are let go
+/// (anywhere), and indoors the outside's cells are freed. 12 MiB was too little: the
+/// Citadel's labs broke into flat rainbow colours with 15 MiB free (device video and log
+/// 2026-12-11), so vitaGL wants more room than the pool's free figure shows.
+const INSIDE_VRAM_LOW: usize = 24 * 1024 * 1024;
+
+/// How often the VRAM guard above looks, seconds.
+const VRAM_CHECK_SECONDS: f32 = 1.0;
 
 /// Night-vision scope colour grade, used only when the cooked modifiers lack NightScopeISFX.
 const NIGHT_VISION_GRADE: [f32; 12] = [
@@ -968,6 +974,8 @@ pub struct World {
     trim_timer: f32,
     /// Seconds since the VRAM pool was last checked inside an interior.
     inside_vram_check: f32,
+    /// When the VMEM guard last logged (`World::frame`): not every second.
+    vram_logged: Option<std::time::Instant>,
     scene_unloaded_seen: usize,
     /// Cached indices in `actors.placed` currently in `self.here()`, invalidated on place or count changes.
     actors_here: Option<(Place, usize, Vec<usize>)>,
@@ -2206,6 +2214,7 @@ pub fn load() -> Option<World> {
         discover_in: 0.0,
         trim_timer: 0.0,
         inside_vram_check: 0.0,
+        vram_logged: None,
         scene_unloaded_seen: 0,
         actors_here: None,
         block: 0.0,
@@ -3907,12 +3916,25 @@ impl World {
         // VRAM pool runs low they go (2026-12-09: Rivet City's market with the ship's cells
         // behind it left ~6 MiB of the pool, and the picture broke into flat colours and
         // stretched polygons). Streamed in again on the way out.
-        if self.inside.is_some() {
-            self.inside_vram_check += real_dt;
-            if self.inside_vram_check >= 2.0 {
-                self.inside_vram_check = 0.0;
-                let free = crate::mem::vram_free();
-                if free > 0 && free < INSIDE_VRAM_LOW {
+        // The same guard outdoors (2026-12-11): textures cached for later but drawn by
+        // nothing go first, wherever the player is. On the Vita a pool with nothing free
+        // reads 0, which counts as low.
+        self.inside_vram_check += real_dt;
+        if self.inside_vram_check >= VRAM_CHECK_SECONDS {
+            self.inside_vram_check = 0.0;
+            let free = crate::mem::vram_free();
+            let low = |f: usize| (f > 0 || cfg!(target_os = "vita")) && f < INSIDE_VRAM_LOW;
+            if low(free) {
+                let n = self.renderer.textures.prune_unused(&self.renderer.gl);
+                let now_free = crate::mem::vram_free();
+                if n > 0 && self.vram_logged.is_none_or(|t| t.elapsed().as_secs_f32() > 10.0) {
+                    self.vram_logged = Some(std::time::Instant::now());
+                    crate::info!("VMEM guard ({:.1} MiB free): {n} textures nothing draws let go; now {:.1} MiB free", free as f32 / MIB as f32, now_free as f32 / MIB as f32);
+                }
+            }
+            let free = crate::mem::vram_free();
+            if self.inside.is_some() && low(free) {
+                {
                     if let Loaded::Streamed(w, lod) = &mut self.scene {
                         let held = w.stats.resident_gpu_bytes + lod.as_ref().map_or(0, |l| l.stats.resident_gpu_bytes);
                         if held > 0 {
