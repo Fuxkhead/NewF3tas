@@ -51,6 +51,22 @@ static STAGE: Mutex<(&'static str, u64)> = Mutex::new(("start", 0));
 /// The main-thread system that finished last (`World::note`): told with an out-of-memory
 /// line, which otherwise says nothing of what was going on.
 static LAST_SYSTEM: Mutex<&'static str> = Mutex::new("none");
+/// When the frame loop last went round (µs), and the step under way within a system
+/// ([`sub`]): the frame watch reads them ([`booted`]).
+static FRAME_AT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+static SUB: Mutex<&'static str> = Mutex::new("none");
+
+/// The frame loop went round.
+pub fn frame_tick() {
+    FRAME_AT.store(crate::now_us(), Ordering::Relaxed);
+}
+
+/// Names the step under way within a system, for the frame watch.
+pub fn sub(name: &'static str) {
+    if let Ok(mut g) = SUB.try_lock() {
+        *g = name;
+    }
+}
 /// Above this heap use (MiB) lines are written straight into the file, not queued: the
 /// queued lines die with the run when the heap runs out, and with them the lines that say
 /// what was going on (two crashes in Megaton's ruins left the last 1-2 s out, 2026-12-08).
@@ -115,6 +131,28 @@ pub fn stage(name: &'static str) {
 /// Booting is over: lines go to the writer thread, the watch stops.
 pub fn booted() {
     SYNC.store(false, Ordering::Relaxed);
+    // The frame watch: a frame that has not ended for 2 s is told with where it is (the
+    // last system done, the step under way), every 2 s while it lasts: the march to the
+    // Purifier stood still 14 s in the fight, then for good, with nothing to say where
+    // (2026-12-12).
+    let _ = std::thread::Builder::new().name("nv_frame_watch".into()).stack_size(32 * 1024).spawn(|| loop {
+        std::thread::sleep(std::time::Duration::from_secs(2));
+        let at = FRAME_AT.load(Ordering::Relaxed);
+        let now = crate::now_us();
+        if at == 0 || now.saturating_sub(at) < 2_000_000 {
+            continue;
+        }
+        let last = LAST_SYSTEM.lock().map(|g| *g).unwrap_or("?");
+        let sub = SUB.lock().map(|g| *g).unwrap_or("?");
+        let line = format!("{:9.3} [warn] frame watch: the frame has run {:.1} s (after \"{last}\", in \"{sub}\"), heap {:.1} MiB\n", now as f64 / 1e6, now.saturating_sub(at) as f64 / 1e6, heap_mib());
+        // Straight to the file (the writer thread may wait on a lock the frame holds).
+        if let Ok(mut f) = FILE.try_lock() {
+            if let Some(f) = f.as_mut() {
+                let _ = f.write_all(line.as_bytes());
+                let _ = f.flush();
+            }
+        }
+    });
 }
 
 #[cfg(target_os = "vita")]

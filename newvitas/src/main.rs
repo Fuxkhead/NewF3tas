@@ -277,6 +277,7 @@ fn main() {
         }
         // The DualShock's R1 enters V.A.T.S. as the rear pad's tap does.
         back_tap |= extra.pressed & input::DS4_R1 != 0;
+        log::frame_tick();
         match world.as_mut() {
             Some(w) => {
                 let dt = (interval as f32 / 1e6).min(0.1);

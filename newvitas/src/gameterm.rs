@@ -410,6 +410,15 @@ impl GameLayer {
         g.world.peek(FormId(r)).map(|s| (s.pos, s.rot))
     }
 
+    /// Actor `r` stands at `pos` facing `heading` (moved by New Vitas's fight, out of the
+    /// AI): the game has it there too, for its scripts' GetDistance and its saves.
+    pub fn set_actor_where(&mut self, r: u32, pos: [f32; 3], heading: f32) {
+        let GameLayer::Running(g, ..) = self else { return };
+        let id = FormId(r);
+        let cell = g.world.peek(id).and_then(|s| s.cell);
+        let _ = g.set_actor_place(id, cell, pos, heading);
+    }
+
     /// Reference `r` came to rest at `pos`, turned by `rot` (a loose object moved by the
     /// player): NVForever keeps it there, in its saves too.
     pub fn set_ref_pose(&mut self, r: u32, pos: [f32; 3], rot: [f32; 3]) -> bool {

@@ -252,6 +252,8 @@ pub struct World {
     npc_step_ms: f32,
     npc_step_skipped: bool,
     npc_step_owed: f32,
+    /// Seconds to the next sync of the fight's movers to the game.
+    fight_sync_in: f32,
     /// The next actor whose presence and death are checked (a slice a frame), and whether
     /// the first pass over all of them is done (corpses placed dead then just lie).
     status_next: usize,
@@ -1044,6 +1046,7 @@ impl World {
         self.noted_ms += ms;
         self.record(name, ms);
         crate::log::mark(name);
+        crate::log::sub("-");
         // A big jump in the heap, told with the system it came in (workers' loads count
         // where they land): what took the last 35 MiB in Megaton's ruins (2026-12-08).
         let heap = crate::log::heap_now();
@@ -1657,6 +1660,7 @@ pub fn load() -> Option<World> {
         npc_step_ms: 0.0,
         npc_step_skipped: false,
         npc_step_owed: 0.0,
+        fight_sync_in: 0.0,
         status_next: 0,
         status_done: false,
         nearby: Nearby::default(),
@@ -3753,7 +3757,9 @@ impl World {
         // The draw cycle's clips are this weapon's (lengths, Attach and Detach keys).
         self.sync_draw_clips();
         let armed = self.walking && !self.body.swimming && !talking && self.talk.is_none() && !self.holstered && !self.controls_off[2];
+        crate::log::sub("fight");
         self.fight(dir, armed, pull, reload && !vats_active && !restoring_sim, dt);
+        crate::log::sub("use_weapon_frame");
         self.use_weapon_frame(dir, dt);
         self.note("fight", t);
         self.ragdoll_frame(dir, dt);
@@ -13510,9 +13516,12 @@ impl World {
             }
             self.combat.shot_walls = walls;
         }
+        crate::log::sub("fight: flights");
         self.fly(dir, dt);
         let rolls: Vec<f32> = (0..24).map(|_| self.roll()).collect();
+        crate::log::sub("fight: rival throws");
         self.rival_throws(dt);
+        crate::log::sub("fight: the actors' fight");
         let Some(actors) = &self.actors else { return };
         let place = self.here();
         let scene = &self.scene;
@@ -13561,6 +13570,41 @@ impl World {
             self.combat.update(&mut actors.borrow_mut(), place, self.eye, dir, self.body.pos, shot, dt, &ground, Some(&self.nav), &mut sight)
         };
         drop(sight);
+        // Who New Vitas's fight moves outside the AI (fleeing, fighting another actor,
+        // dropped by the AI) is where the game has it too, twice a second: Liberty Prime,
+        // out of the AI after he fled, walked 5000 units on with the game keeping him at
+        // the first gate, so his script found the player 6860 away (PCisAway) and held
+        // him there; a save then put him back (2026-12-12).
+        self.fight_sync_in -= dt;
+        if self.fight_sync_in <= 0.0 {
+            self.fight_sync_in = 0.5;
+            let movers: Vec<u32> = self.combat.fleeing.keys().chain(self.combat.rivals.keys()).chain(self.combat.arms.hostile.keys()).copied().collect();
+            let mut moved = Vec::new();
+            {
+                let a = actors.borrow();
+                for r in movers {
+                    if self.gai.as_ref().is_some_and(|g| g.ai.agents.contains_key(&fnv_sim::FormId(r))) {
+                        continue;
+                    }
+                    let Some(&i) = self.ai_index.get(&r) else { continue };
+                    let s = &a.states[i];
+                    if s.dead || a.placed[i].place != place {
+                        continue;
+                    }
+                    let off = self.game.ref_pose(r).map_or(f32::MAX, |(p, _)| Vec3::from(p).distance(s.pos));
+                    if off > 64.0 {
+                        moved.push((r, s.pos.to_array(), s.rot_z, off));
+                    }
+                }
+            }
+            for (r, pos, heading, off) in moved {
+                if off > 1000.0 {
+                    crate::info!("NPCs: {r:08X} was {off:.0} from where the game had it: the game has it where it is drawn");
+                }
+                self.game.set_actor_where(r, pos, heading);
+            }
+        }
+        crate::log::sub("fight: hits between actors");
         self.fight_walls = fight_walls;
         let mut ev = ev;
         // Actors fighting each other (NVForever's combat targets): each blow or shot that
@@ -13820,6 +13864,7 @@ impl World {
                 // Launched with the flights' next step.
                 self.npc_launch.extend(flying);
             }
+            crate::log::sub("fight: hits on the player");
             // The hits on the player: NVForever's health, its maximum by its rules.
             if self.health_seen >= 0.0 && !player_rules {
                 let taken = self.health_seen - self.combat.health;
