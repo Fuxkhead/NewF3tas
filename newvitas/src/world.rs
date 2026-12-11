@@ -84,6 +84,9 @@ const NPC_SIGHT_KEEP: f32 = 8.0;
 /// 2026-12-11), so vitaGL wants more room than the pool's free figure shows.
 const INSIDE_VRAM_LOW: usize = 24 * 1024 * 1024;
 
+/// How far from the player moving objects (doors) are solid to the fight's lines and steps.
+const FIGHT_WALLS_NEAR: f32 = 4000.0;
+
 /// How often the VRAM guard above looks, seconds.
 const VRAM_CHECK_SECONDS: f32 = 1.0;
 
@@ -655,6 +658,8 @@ pub struct World {
     /// stand in its way, and those it has pushed (logged once each).
     loose_solids: Vec<nvv_game::loose::Solid>,
     loose_walls: Vec<[Vec3; 3]>,
+    /// The moving objects' walls over the fight's reach (`World::fight_frame`'s line of sight and footing), kept for its memory.
+    fight_walls: Vec<[Vec3; 3]>,
     loose_pushed: std::collections::HashSet<u32>,
     /// Loose objects that came to rest where they were woken, by when (`crate::now_us`):
     /// the player walking into them does not wake them again for a while (two pushed
@@ -1928,6 +1933,7 @@ pub fn load() -> Option<World> {
         holding: None,
         loose_solids: Vec::new(),
         loose_walls: Vec::new(),
+        fight_walls: Vec::new(),
         loose_pushed: std::collections::HashSet::new(),
         loose_stuck: HashMap::new(),
         loose_finger: None,
@@ -13264,8 +13270,14 @@ impl World {
         let scene = &self.scene;
         let ground = |x: f32, y: f32| if matches!(place, Place::Exterior(_)) { scene.height_at(x, y) } else { None };
         // A line of sight: over the landscape (outside) and through no collision.
+        // The moving objects' collision as it stands now over the whole fight's reach
+        // (closed doors most of all), with the loose boxes near the player's feet.
+        let mut fight_walls = std::mem::take(&mut self.fight_walls);
+        fight_walls.clear();
+        self.objects.walls_within(&mut actors.borrow_mut(), self.body.pos, FIGHT_WALLS_NEAR, &mut fight_walls);
+        fight_walls.extend_from_slice(&self.loose_walls);
         let coll = &mut self.collision;
-        let loose = &self.loose_walls;
+        let loose = &fight_walls;
         let outside = matches!(place, Place::Exterior(_));
         let mut sight = |a: Vec3, b: Vec3| {
             if outside {
@@ -13300,6 +13312,8 @@ impl World {
             self.combat.game_decides = game_running;
             self.combat.update(&mut actors.borrow_mut(), place, self.eye, dir, self.body.pos, shot, dt, &ground, Some(&self.nav), &mut sight)
         };
+        drop(sight);
+        self.fight_walls = fight_walls;
         let mut ev = ev;
         // Actors fighting each other (NVForever's combat targets): each blow or shot that
         // reached its mark is dealt by the game's rules at a body part of the target, so a

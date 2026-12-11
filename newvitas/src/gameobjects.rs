@@ -276,6 +276,14 @@ impl ObjectDriver {
     /// the feet: its reference, the triangles added, whether its pose was there to place
     /// them by, and the top of those under the feet (for the log).
     pub fn walls(&self, actors: &mut ActorSet, feet: Vec3, out: &mut Vec<[Vec3; 3]>) -> Vec<(u32, usize, bool, Option<f32>)> {
+        self.walls_within(actors, feet, SOLID_NEAR, out)
+    }
+
+    /// [`Self::walls`] for every moving object within `near` (plus its reach) of `feet`:
+    /// the closed doors between actors fighting away from the player, which the player's
+    /// own 300 units left out (Vault 87's super mutants walked through a shut door to
+    /// shoot the player, 2026-12-11).
+    pub fn walls_within(&self, actors: &mut ActorSet, feet: Vec3, near: f32, out: &mut Vec<[Vec3; 3]>) -> Vec<(u32, usize, bool, Option<f32>)> {
         let mut told = Vec::new();
         for (k, &i) in self.here.iter().enumerate() {
             if self.hidden[i] {
@@ -292,7 +300,7 @@ impl ObjectDriver {
             // while the player stood on it: never solid, device log 2026-12-09).
             let reach = self.reach(i);
             let origin = self.worlds[i].w_axis.truncate();
-            if origin.distance(feet) > SOLID_NEAR + reach {
+            if origin.distance(feet) > near + reach {
                 continue;
             }
             let Some(bones) = actors.object_bones(k) else {
