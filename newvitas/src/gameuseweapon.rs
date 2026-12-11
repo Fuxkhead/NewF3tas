@@ -44,8 +44,13 @@ impl GameLayer {
         for (&actor, _) in g.weapon_uses.iter() {
             let Some(w) = g.active_weapon_use(actor) else { continue };
             let target_state = g.world.peek(w.target);
-            let target_at = target_state.map(|s| s.pos);
-            let target_gone = g.is_dead(w.target) || (w.target != FormId::PLAYER_REF && (target_state.is_none() || !g.present(w.target)));
+            // A marker the game never moved is not among its live references: its placed
+            // record has where it is. Liberty Prime's uses aim at MQ11PartyTarget01-04 (a
+            // heading marker by each Enclave vertibird), which counted as gone, so he
+            // never fired and the march stood still at the third (2026-12-12).
+            let placed_at = g.world.placed.get(w.target).map(|p| p.pos);
+            let target_at = target_state.map(|s| s.pos).or(placed_at);
+            let target_gone = g.is_dead(w.target) || (w.target != FormId::PLAYER_REF && ((target_state.is_none() && placed_at.is_none()) || !g.present(w.target)));
             let restrained = g.extra.get(&actor).is_some_and(|e| e.restrained);
             let here_ok = match (w.target_here, target_at) {
                 (Some(h), Some(t)) => g.world.peek(h).is_some_and(|s| {
@@ -101,6 +106,34 @@ impl GameLayer {
             g.is_dead(id),
             s.map_or("?".to_string(), |s| format!("{:08X}", s.base.0))
         )
+    }
+
+    /// The objects with destruction data within `radius` of reference `r` (its cell's,
+    /// enabled), nearest first: what a shot at a marker beside them strikes.
+    pub fn destructibles_near(&self, r: u32, radius: f32) -> Vec<u32> {
+        let GameLayer::Running(g, ..) = self else { return Vec::new() };
+        let Some(t) = g.world.placed.get(FormId(r)) else { return Vec::new() };
+        let Some(cell) = t.cell else { return Vec::new() };
+        let at = g.world.peek(FormId(r)).map_or(t.pos, |s| s.pos);
+        let mut out: Vec<(f32, u32)> = Vec::new();
+        for &id in g.world.placed.by_cell.get(&cell).into_iter().flatten() {
+            if id.0 == r || !g.present(id) {
+                continue;
+            }
+            let (pos, base) = match g.world.peek(id) {
+                Some(s) => (s.pos, s.base),
+                None => match g.world.placed.get(id) {
+                    Some(p) => (p.pos, p.base),
+                    None => continue,
+                },
+            };
+            let d = ((pos[0] - at[0]).powi(2) + (pos[1] - at[1]).powi(2) + (pos[2] - at[2]).powi(2)).sqrt();
+            if d <= radius && g.destruction(base).is_some_and(|x| x.health > 0 && !x.stages.is_empty()) {
+                out.push((d, id.0));
+            }
+        }
+        out.sort_by(|a, b| a.0.total_cmp(&b.0));
+        out.into_iter().map(|(_, id)| id).collect()
     }
 
     /// Base damage of `weapon` by the game's rules (a use's shot at an object).

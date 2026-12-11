@@ -13334,8 +13334,19 @@ impl World {
                     let amount = w.map_or(0.0, |w| self.game.weapon_base_damage(w));
                     if let Some(d) = (amount > 0.0).then(|| self.game.hit_destructible(u.target, amount, Some(u.actor), w, false)).flatten() {
                         said = format!(", {amount:.0} damage, stage {} -> {}{}", d.before, d.after, if d.destroyed { ", destroyed" } else { "" });
-                    } else if self.game.hit_object_by(u.target, gun_id.or(u.weapon), u.actor) {
-                        said = ", its target's script ran".into();
+                    } else {
+                        if self.game.hit_object_by(u.target, gun_id.or(u.weapon), u.actor) {
+                            said = ", its target's script ran".into();
+                        }
+                        // A marker aimed at: the shot's blast strikes what can be destroyed
+                        // beside it (the vertibird by MQ11PartyTarget03, 170 units off).
+                        if amount > 0.0 {
+                            for o in self.game.destructibles_near(u.target, 400.0) {
+                                if let Some(d) = self.game.hit_destructible(o, amount, Some(u.actor), w, true) {
+                                    said.push_str(&format!(", {o:08X} beside it takes {amount:.0} (stage {} -> {}{})", d.before, d.after, if d.destroyed { ", destroyed" } else { "" }));
+                                }
+                            }
+                        }
                     }
                     if let (Some(x), Some(t)) = (w.and_then(|w| self.game.beam_explosion(w)), target_at) {
                         self.script_blasts.push((x, t + Vec3::Z * 60.0, u.actor));
