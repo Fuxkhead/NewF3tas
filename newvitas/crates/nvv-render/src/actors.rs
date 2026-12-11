@@ -376,6 +376,10 @@ pub struct ActorSet {
     /// Actors whose next clip change is a cut, not a blend (furniture clips play in
     /// different frames, NVForever furniture.md §7).
     no_fade: std::collections::HashSet<usize>,
+    /// Actors whose pose came out broken (a bone not finite or flung far off), logged once.
+    broken_pose: std::collections::HashSet<usize>,
+    /// What [`Self::take_broken_poses`] hands the log.
+    broken_notes: Vec<String>,
     /// Where an actor looks (a point in the world): its neck and head turn toward it within
     /// [`LOOK_LIMIT`], easing there and back.
     pub look_at: HashMap<usize, Vec3>,
@@ -574,6 +578,8 @@ impl ActorSet {
             fading: HashMap::new(),
             seat_clip: HashMap::new(),
             no_fade: Default::default(),
+            broken_pose: Default::default(),
+            broken_notes: Vec::new(),
             last_seconds: 0.0,
             objects: Vec::new(),
             loose: Vec::new(),
@@ -630,6 +636,8 @@ impl ActorSet {
             fading: HashMap::new(),
             seat_clip: HashMap::new(),
             no_fade: Default::default(),
+            broken_pose: Default::default(),
+            broken_notes: Vec::new(),
             last_seconds: 0.0,
             objects: Vec::new(),
             loose: Vec::new(),
@@ -1206,6 +1214,11 @@ impl ActorSet {
         std::mem::take(&mut self.upload_ms_max)
     }
 
+    /// The actors that came out in a broken pose since the last call (for the log).
+    pub fn take_broken_poses(&mut self) -> Vec<String> {
+        std::mem::take(&mut self.broken_notes)
+    }
+
     /// Reads a model and its textures (on a worker).
     /// The models among `names` that are not in yet, with the folder to read them from: the
     /// caller reads them on its workers ([`ActorSet::read_model_file`]) and hands them back
@@ -1453,6 +1466,31 @@ impl ActorSet {
                     nod_head(&sk, &mut world, n);
                 }
             }
+            // A broken pose is not drawn: the clip's own pose instead (no idle, fade, ragdoll
+            // or head turn), else nothing this frame; and it is not kept to fade from.
+            if !world_m.is_finite() || !world.iter().all(sane_bone) {
+                if self.broken_pose.insert(i) {
+                    self.broken_notes.push(format!(
+                        "Actors: {:08X} ({}) came out in a broken pose (clip {:?}, idle {:?}, ragdoll {}, world {}): drawn in its clip's own pose",
+                        p.form_id,
+                        p.model,
+                        clip_name,
+                        idle.as_ref().map(|(_, n, ..)| n.as_str()),
+                        ragdolled,
+                        world_m.is_finite()
+                    ));
+                }
+                self.shown.remove(&i);
+                self.fading.remove(&i);
+                self.look_now.remove(&i);
+                if !world_m.is_finite() {
+                    continue;
+                }
+                world = compose(&sk, &pose_locals(&sk, anim.as_deref(), st.anim_t, None));
+                if !world.iter().all(sane_bone) {
+                    continue;
+                }
+            }
             let mut pal = Vec::with_capacity(m.palette.len() * 12);
             for &b in &m.palette {
                 let k = world.get(b).copied().unwrap_or(Affine3A::IDENTITY) * sk.inv_bind_world.get(b).copied().unwrap_or(Affine3A::IDENTITY);
@@ -1461,6 +1499,9 @@ impl ActorSet {
                     let r4 = mm.row(row);
                     pal.extend_from_slice(&[r4.x, r4.y, r4.z, r4.w]);
                 }
+            }
+            if !sane_palette(&pal) {
+                continue;
             }
             if !drew_any {
                 unsafe { begin(r) };
@@ -1489,6 +1530,9 @@ impl ActorSet {
                                 let r4 = mm.row(row);
                                 lpal.extend_from_slice(&[r4.x, r4.y, r4.z, r4.w]);
                             }
+                        }
+                        if !sane_palette(&lpal) {
+                            continue;
                         }
                         let f = if k == 0 { face } else { None };
                         let tint = tints.get(k).copied().flatten();
@@ -1617,6 +1661,9 @@ impl ActorSet {
                     pal.extend_from_slice(&[r4.x, r4.y, r4.z, r4.w]);
                 }
             }
+            if !sane_palette(&pal) || !o.world.is_finite() {
+                continue;
+            }
             if !drew_any {
                 unsafe { begin(r) };
                 drew_any = true;
@@ -1689,10 +1736,46 @@ const SMALL_RADIUS: f32 = 12.0;
 const SMALL_DISTANCE: f32 = 1800.0;
 
 /// Blends two bone transforms: `k` 0 is `a`, 1 is `b`.
+/// A bone with a zero scale (or one already broken) cannot be taken apart into scale,
+/// turn and place: then the nearer of the two is kept as it is.
 fn blend_affine(a: &Affine3A, b: &Affine3A, k: f32) -> Affine3A {
     let (sa, ra, ta) = a.to_scale_rotation_translation();
     let (sb, rb, tb) = b.to_scale_rotation_translation();
-    Affine3A::from_scale_rotation_translation(sa.lerp(sb, k), ra.slerp(rb, k), ta.lerp(tb, k))
+    let m = Affine3A::from_scale_rotation_translation(sa.lerp(sb, k), ra.slerp(rb, k), ta.lerp(tb, k));
+    if sane_bone(&m) {
+        m
+    } else if (k >= 0.5 && sane_bone(b)) || !sane_bone(a) {
+        *b
+    } else {
+        *a
+    }
+}
+
+/// A bone that can be drawn: every number finite, and not flung past any cell or blown up.
+/// A broken one (a clip key with a zero turn, a zero scale taken apart in a blend) put
+/// NaN or huge numbers in the skinning palette, and the actor's triangles were stretched
+/// across the whole screen in flat colours (the Citadel's lab, 2026-12-11; Rivet City's
+/// market, 2026-12-09); a broken pose kept for the next fade carried it on.
+fn sane_bone(a: &Affine3A) -> bool {
+    a.is_finite() && a.translation.length_squared() < 1.0e12 && a.matrix3.x_axis.length_squared() < 1.0e6 && a.matrix3.y_axis.length_squared() < 1.0e6 && a.matrix3.z_axis.length_squared() < 1.0e6
+}
+
+/// The turn `u` of the way from `q0` to `q1`, unit length; `q0` (or none) when that
+/// cannot be had (a zero or broken key).
+fn key_turn(q0: Quat, q1: Quat, u: f32) -> Quat {
+    let q = q0.slerp(q1, u);
+    if q.is_finite() && q.length_squared() > 1.0e-12 {
+        q.normalize()
+    } else if q0.is_finite() && q0.length_squared() > 1.0e-12 {
+        q0.normalize()
+    } else {
+        Quat::IDENTITY
+    }
+}
+
+/// A skinning palette that can be drawn (see [`sane_bone`]).
+fn sane_palette(pal: &[f32]) -> bool {
+    pal.iter().all(|v| v.is_finite() && v.abs() < 1.0e6)
 }
 
 /// The bone named `name`, if the skeleton has it.
@@ -1855,7 +1938,10 @@ fn sample_into(local: &mut [Affine3A], a: &AnimRt, t: f32, mask: Option<&[bool]>
             tr.x = first.x;
             tr.y = first.y;
         }
-        local[b] = Affine3A::from_scale_rotation_translation(Vec3::splat(p0.s), q0.slerp(q1, u).normalize(), tr);
+        let m = Affine3A::from_scale_rotation_translation(Vec3::splat(p0.s), key_turn(q0, q1, u), tr);
+        if sane_bone(&m) {
+            local[b] = m;
+        }
     }
 }
 
@@ -1882,7 +1968,10 @@ fn layer_idle(local: &mut [Affine3A], a: &AnimRt, t: f32, w: f32, accum: Option<
             tr.x = first.x;
             tr.y = first.y;
         }
-        let pose = Affine3A::from_scale_rotation_translation(Vec3::splat(p0.s), q0.slerp(q1, u).normalize(), tr);
+        let pose = Affine3A::from_scale_rotation_translation(Vec3::splat(p0.s), key_turn(q0, q1, u), tr);
+        if !sane_bone(&pose) {
+            continue;
+        }
         local[b] = if w >= 0.999 { pose } else { blend_affine(&local[b], &pose, w) };
     }
 }
@@ -2284,6 +2373,9 @@ impl PosedView {
                 let r4 = k.row(row);
                 pal.extend_from_slice(&[r4.x, r4.y, r4.z, r4.w]);
             }
+        }
+        if !sane_palette(&pal) || !world_m.is_finite() {
+            return;
         }
         unsafe {
             use glow::HasContext;

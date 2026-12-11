@@ -1188,6 +1188,9 @@ impl World {
         );
         if let Some(a) = &self.actors {
             let up = a.borrow_mut().take_upload_ms();
+            for note in a.borrow_mut().take_broken_poses() {
+                crate::warn!("{note}");
+            }
             let s = a.borrow().stats;
             line += &format!(" | actors {} drawn, {}k tris, {} models loaded, upload max {up:.1} ms", s.drawn, s.triangles / 1000, s.models_loaded);
         }
