@@ -103,6 +103,32 @@ impl GameLayer {
         brought.into_iter().map(|r| g.data.name(r)).collect()
     }
 
+    /// Teammates hired before their hire greeting played: their script's `GreetPlayer` is
+    /// still 1, so their GreetPlayer Dialogue package (on before the Follow package) keeps
+    /// them coming up to talk, and they never follow. The greeting that sets it to -1
+    /// (Fawkes': INFO 00096E5E, "My friend! I see I've found you at last!", of
+    /// FollowersHireFawkes, priority 30) is passed over once hired for the Followers
+    /// quest's own greetings (priority 50, which need the hire). Fawkes, hired while he
+    /// still fought the Enclave soldiers, came up to talk after every trip and stood still
+    /// between (device logs 2026-12-11). `GreetPlayer` goes to -1 as that greeting sets it,
+    /// and the package is chosen again. Returns their names.
+    pub fn settle_hired_greeters(&mut self) -> Vec<String> {
+        let GameLayer::Running(g, ..) = self else { return Vec::new() };
+        let mut out = Vec::new();
+        for t in g.teammates() {
+            if g.ref_var_named(t, "HasBeenHired").unwrap_or(0.0) < 1.0 || g.ref_var_named(t, "GreetPlayer") != Some(1.0) {
+                continue;
+            }
+            let Some((key, script)) = g.instance_of(t) else { continue };
+            let Some(index) = g.data.script(script).and_then(|s| s.var_index("GreetPlayer")) else { continue };
+            let Some(inst) = g.instances.get_mut(&key) else { continue };
+            inst.vars.insert(index, fnv_script::vm::Value::Num(-1.0));
+            g.evaluate_package(t);
+            out.push(g.data.name(t));
+        }
+        out
+    }
+
     /// The words of the line the wheel's companion is saying, if any.
     pub fn wheel_line(&self) -> Option<String> {
         let GameLayer::Running(g, ..) = self else { return None };

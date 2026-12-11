@@ -161,6 +161,8 @@ pub struct World {
     water_world: u32,
     /// Real seconds since the world loaded (water ripples).
     seconds: f32,
+    /// When the hired teammates' greetings were last settled (`follow_teammates`).
+    greeters_at: f32,
     /// Index into `places` of the last jump.
     place: usize,
     /// Where CIRCLE jumps: the map markers from `places.txt` (name, x, y), else PLACES.
@@ -1585,6 +1587,7 @@ pub fn load() -> Option<World> {
         water,
         water_world: start_world,
         seconds: 0.0,
+        greeters_at: 0.0,
         place: 0,
         places: load_places(),
         maps: std::collections::HashMap::new(),
@@ -4308,6 +4311,14 @@ impl World {
     /// come along into the interior or the other worldspace (and stay where one was told to
     /// wait).
     fn follow_teammates(&mut self) {
+        // A teammate hired before its hire greeting played keeps asking to talk: every two
+        // seconds, such greetings are settled (`GameLayer::settle_hired_greeters`).
+        if self.seconds - self.greeters_at > 2.0 || self.seconds < self.greeters_at {
+            self.greeters_at = self.seconds;
+            for name in self.game.settle_hired_greeters() {
+                crate::info!("Followers: {name} was hired before its greeting played: GreetPlayer settled (-1), it follows now");
+            }
+        }
         let Some(actors) = self.actors.as_ref() else { return };
         let mates = self.game.teammate_places();
         if mates.is_empty() {
