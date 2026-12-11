@@ -3485,7 +3485,13 @@ impl World {
                 Ok(Some((level, pins))) => {
                     self.start_lockpick(Pick::Container(k), level, pins);
                 }
-                Ok(None) => self.open_loot(c.id, &c.name),
+                Ok(None) => {
+                    if self.game.container_activation(c.id) {
+                        self.open_loot(c.id, &c.name);
+                    } else {
+                        crate::info!("Container {} ({:08X}): its script did not let it open", c.name, c.id);
+                    }
+                }
                 Err(why) => {
                     crate::info!("Lockpick: {}: {why}", c.name);
                     self.toast = Some((why, 2.5));
@@ -9403,7 +9409,9 @@ impl World {
                 self.loot.containers[k].lock = None;
                 let name = self.loot.containers[k].name.clone();
                 if self.game.running() {
-                    self.open_loot(id, &name);
+                    if self.game.container_activation(id) {
+                        self.open_loot(id, &name);
+                    }
                 } else {
                     let got = self.loot.take(id, &self.gun.def.ammo, &mut self.gun.reserve, &mut self.items);
                     self.toast = Some((format!("Unlocked: {}", nvv_game::loot::Loot::describe(&got)), 2.5));

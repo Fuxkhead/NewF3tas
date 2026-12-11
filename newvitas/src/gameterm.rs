@@ -114,6 +114,15 @@ impl GameLayer {
         g.events[first..].iter().any(|e| matches!(&e.kind, fnv_game::trace::EventKind::Activated { reference, outcome: Some(_), .. } if *reference == rf))
     }
 
+    /// A container the player opens: as a seat ([`Self::seat_activation`]), its OnActivate
+    /// runs first and the menu opens only if the script lets the activation through. Raven
+    /// Rock's locker (MQ09PlayerContainerScript) sets the quest's ContAct, which unlocks
+    /// the holding cell's door, only when opened at stage 20 or later; the menu opened
+    /// without the script, so the door stayed locked for good (2026-12-11).
+    pub fn container_activation(&mut self, r: u32) -> bool {
+        self.seat_activation(r)
+    }
+
     /// Whether placed door `r` is flagged Inaccessible (record flag 0x100 [documented: GECK
     /// wiki GetFormFlag]): a door for show that leads nowhere (Vault 101's), which the
     /// original will not open, saying "Inaccessible".
