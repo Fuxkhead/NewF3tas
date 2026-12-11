@@ -1,0 +1,46 @@
+game.snap held: 185.8 MiB in 1707629 blocks (peak while reading 186.0 MiB)
+  units: 155125 | source text 0.00 MiB in 0 (0.00 freed) | compiled bytes 0.00 MiB (0.00 freed) | decoded programs 24.27 MiB
+  size_of: PlacedRef 136 B, Compiled 160 B, ScriptUnit 112 B; refs 212467
+  forms.bases NPC_: 2.70 MiB in 7102
+  forms.bases LVLI: 1.65 MiB in 4953
+  forms.bases CONT: 1.54 MiB in 3794
+  forms.bases CREA: 0.86 MiB in 2844
+  forms.bases ACTI: 0.86 MiB in 3437
+  forms.bases NOTE: 0.55 MiB in 1931
+  forms.bases TERM: 0.25 MiB in 915
+  forms.bases DOOR: 0.23 MiB in 838
+  forms.bases WEAP: 0.22 MiB in 733
+  forms.bases ARMO: 0.22 MiB in 661
+  forms.bases MISC: 0.21 MiB in 689
+  forms.bases KEYM: 0.12 MiB in 337
+   33.07 MiB     66046 blocks (+0.50 MiB of headers on the Vita)  refs.refs
+   29.27 MiB    406061 blocks (+3.10 MiB of headers on the Vita)  game.infos
+   27.19 MiB    203731 blocks (+1.55 MiB of headers on the Vita)  game.units
+    7.50 MiB      5940 blocks (+0.05 MiB of headers on the Vita)  (left: fields not emptied, the boxes)
+    6.58 MiB     28882 blocks (+0.22 MiB of headers on the Vita)  game.actors
+    4.91 MiB    131788 blocks (+1.01 MiB of headers on the Vita)  game.edid_of
+    4.70 MiB     13440 blocks (+0.10 MiB of headers on the Vita)  game.package_defs
+    4.65 MiB     70869 blocks (+0.54 MiB of headers on the Vita)  game.topic_defs
+    4.25 MiB         0 blocks (+0.00 MiB of headers on the Vita)  game.unit_by_key
+    3.61 MiB         0 blocks (+0.00 MiB of headers on the Vita)  game.sigs
+    3.61 MiB         0 blocks (+0.00 MiB of headers on the Vita)  forms.sigs
+    2.26 MiB     51709 blocks (+0.39 MiB of headers on the Vita)  game.full_names
+    2.26 MiB     65500 blocks (+0.50 MiB of headers on the Vita)  game.form_overrides
+    1.70 MiB     30493 blocks (+0.23 MiB of headers on the Vita)  forms.edids
+    1.51 MiB         1 blocks (+0.00 MiB of headers on the Vita)  game.edids
+    1.20 MiB      8681 blocks (+0.07 MiB of headers on the Vita)  refs.world_grid
+    1.13 MiB         0 blocks (+0.00 MiB of headers on the Vita)  refs.cell_world
+    1.13 MiB         0 blocks (+0.00 MiB of headers on the Vita)  game.form_flags
+    1.09 MiB     39209 blocks (+0.30 MiB of headers on the Vita)  game.table
+    1.06 MiB         0 blocks (+0.00 MiB of headers on the Vita)  game.object_bounds
+    0.98 MiB      3840 blocks (+0.03 MiB of headers on the Vita)  game.notes
+    0.98 MiB     21354 blocks (+0.16 MiB of headers on the Vita)  refs.edids
+    0.91 MiB      6861 blocks (+0.05 MiB of headers on the Vita)  refs.by_cell
+    0.86 MiB     14810 blocks (+0.11 MiB of headers on the Vita)  game.quests
+    0.75 MiB     19082 blocks (+0.15 MiB of headers on the Vita)  game.topics
+    0.57 MiB      5051 blocks (+0.04 MiB of headers on the Vita)  game.messages
+    0.54 MiB      9845 blocks (+0.08 MiB of headers on the Vita)  game.terminals
+    0.43 MiB      4657 blocks (+0.04 MiB of headers on the Vita)  game.idles
+    0.25 MiB      4226 blocks (+0.03 MiB of headers on the Vita)  game.effect_items
+blocks 1244914
+sum 151.6 MiB

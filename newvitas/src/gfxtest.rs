@@ -8,6 +8,14 @@
 //! - `circular_mib 20`: vitaGL's circular pool (each draw's uniforms) in MiB, instead of 12.
 //! - `gxm_direct 0`: textures uploaded level by level through vitaGL, not as one chain.
 //! - `prune 0`: textures nothing draws are not let go when VRAM runs low.
+//! - `relief 0`: indoors, the outside's cells and LOD are not let go when VRAM runs low.
+//!
+//! What is drawn indoors (1 drawn, 0 left out), to find which drawing brings the garbage:
+//! - `world 0`: the interior's own rooms and fixtures.
+//! - `actors 0`: people, creatures, loose objects and objects that move.
+//! - `body 0`: the player's own third-person body.
+//! - `gun 0`: the first-person arms and gun.
+//! - `hud 0`: the HUD, menus and loading screens.
 
 use std::sync::OnceLock;
 
@@ -19,13 +27,19 @@ pub struct GfxTest {
     pub circular_mib: u32,
     pub gxm_direct: bool,
     pub prune: bool,
+    pub relief: bool,
+    pub world: bool,
+    pub actors: bool,
+    pub body: bool,
+    pub gun: bool,
+    pub hud: bool,
     /// Whether the file was there.
     pub from_file: bool,
 }
 
 impl Default for GfxTest {
     fn default() -> Self {
-        GfxTest { param_mib: 0, circular_mib: 0, gxm_direct: true, prune: true, from_file: false }
+        GfxTest { param_mib: 0, circular_mib: 0, gxm_direct: true, prune: true, relief: true, world: true, actors: true, body: true, gun: true, hud: true, from_file: false }
     }
 }
 
@@ -51,6 +65,12 @@ fn parse(text: &str) -> GfxTest {
             ("circular_mib", Some(n)) => t.circular_mib = n.min(32),
             ("gxm_direct", Some(n)) => t.gxm_direct = n != 0,
             ("prune", Some(n)) => t.prune = n != 0,
+            ("relief", Some(n)) => t.relief = n != 0,
+            ("world", Some(n)) => t.world = n != 0,
+            ("actors", Some(n)) => t.actors = n != 0,
+            ("body", Some(n)) => t.body = n != 0,
+            ("gun", Some(n)) => t.gun = n != 0,
+            ("hud", Some(n)) => t.hud = n != 0,
             _ => {}
         }
     }
@@ -63,7 +83,8 @@ mod tests {
 
     #[test]
     fn reads_the_switches() {
-        let t = parse("param_mib 32 # bigger\n# circular_mib 20\ngxm_direct 0\nprune 1\n");
+        let t = parse("param_mib 32 # bigger\n# circular_mib 20\ngxm_direct 0\nprune 1\nactors 0\n");
+        assert!(!t.actors && t.world && t.hud);
         assert_eq!(t.param_mib, 32);
         assert_eq!(t.circular_mib, 0);
         assert!(!t.gxm_direct);

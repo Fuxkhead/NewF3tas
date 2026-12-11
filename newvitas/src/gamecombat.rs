@@ -1092,6 +1092,42 @@ impl GameLayer {
         (held.map(|w| w.0), explosive)
     }
 
+    /// A thrown explosive `r` carries (its inventory, else its base's items) beside the gun
+    /// it fights with: Liberty Prime's nuke (LibertyPrimeWeapBomb, a "Grenade Throw"
+    /// weapon whose projectile explodes) next to his eye laser [FO3 MQ11LibertyPrime CNTO].
+    pub fn npc_explosive(&self, r: u32) -> Option<u32> {
+        let (GameLayer::Running(g, ..), Some(cd)) = (self, data()) else { return None };
+        let r = FormId(r);
+        let throwable = |id: FormId| {
+            let Some(weapon) = cd.forms.weapons.get(&id) else { return false };
+            let explodes = cd.forms.chain(id, None).and_then(|c| c.projectile).and_then(|p| cd.forms.projectiles.get(&p)).is_some_and(|p| p.explodes().is_some());
+            weapon.anim_type.as_deref() == Some("Grenade Throw (1 Hand)") && explodes
+        };
+        let carried: Vec<FormId> = g.world.peek(r).and_then(|s| s.inventory.as_ref()).map(|inv| inv.iter().filter(|&(_, n)| n > 0).map(|(w, _)| w).collect()).unwrap_or_default();
+        if let Some(w) = carried.iter().copied().find(|&w| throwable(w)) {
+            return Some(w.0);
+        }
+        let base = g.world.peek(r).map(|s| s.base)?;
+        g.world.forms.entries(base)?.iter().filter(|e| e.count > 0).map(|e| e.item).find(|&w| throwable(w)).map(|w| w.0)
+    }
+
+    /// The explosion a beam or instant shot of `weapon` sets off where it strikes: Liberty
+    /// Prime's laser does its damage by its projectile's explosion (PrimeLaserProjectile,
+    /// a Beam with PrimeLaserExplosion); its own hit is only the "Liberty Prime mess"
+    /// enchantment. None for a weapon whose shot flies (its flight explodes by itself).
+    pub fn beam_explosion(&self, weapon: u32) -> Option<u32> {
+        let cd = data()?;
+        let w = cd.forms.weapons.get(&FormId(weapon))?;
+        let chain = cd.forms.chain_with(FormId(weapon), w, None);
+        // The weapon's own projectile first (an ammunition's would stand in for it).
+        let p = w.projectile.and_then(|p| cd.forms.projectiles.get(&p).map(|s| (p, s))).or_else(|| chain.projectile.and_then(|p| cd.forms.projectiles.get(&p).map(|s| (p, s))))?;
+        let flies = !p.1.has("Hitscan") && !matches!(p.1.kind.as_deref(), Some("Beam") | Some("Continuous Beam"));
+        if flies {
+            return None;
+        }
+        p.1.explosion.or(chain.explosion).map(|x| x.0)
+    }
+
     pub fn spend_npc_throw(&mut self, actor: u32, weapon: u32) -> bool {
         let GameLayer::Running(g, ..) = self else { return false };
         let actor = FormId(actor);

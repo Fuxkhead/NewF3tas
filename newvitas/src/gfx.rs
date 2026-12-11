@@ -49,12 +49,18 @@ pub fn init() -> Option<Gfx> {
     let circular = if test.circular_mib > 0 { test.circular_mib * MIB } else { config::GL_CIRCULAR_POOL };
     if test.from_file {
         crate::info!(
-            "Graphics test ({}): parameter buffer {}, circular pool {} MiB, whole DXT chains {}, unused textures let go {}",
+            "Graphics test ({}): parameter buffer {}, circular pool {} MiB, whole DXT chains {}, unused textures let go {}, outside let go indoors {}; drawn indoors: rooms {}, actors and objects {}, own body {}, arms and gun {}, HUD {}",
             crate::gfxtest::FILE,
             if test.param_mib > 0 { format!("{} MiB", test.param_mib) } else { "vitaGL's own".to_string() },
             circular / MIB,
             test.gxm_direct,
-            test.prune
+            test.prune,
+            test.relief,
+            test.world,
+            test.actors,
+            test.body,
+            test.gun,
+            test.hud
         );
     }
     // vitaGL's garbage collector runs on core 2, away from the main thread.

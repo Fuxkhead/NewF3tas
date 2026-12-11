@@ -1,0 +1,42 @@
+   Compiling fnv-sim v0.9.0 (C:\dev\NewVitas\nvforever\crates\fnv-sim)
+   Compiling fnv-game v0.9.0 (C:\dev\NewVitas\nvforever\crates\fnv-game)
+   Compiling fnv-combat v0.9.0 (C:\dev\NewVitas\nvforever\crates\fnv-combat)
+   Compiling fnv-actor v0.9.0 (C:\dev\NewVitas\nvforever\crates\fnv-actor)
+   Compiling nvv-game v0.1.0 (C:\dev\NewVitas\newvitas\crates\nvv-game)
+   Compiling nvv-actors v0.1.0 (C:\dev\NewVitas\newvitas\crates\nvv-actors)
+warning: fields `index`, `self_damage`, and `debris` are never read
+  --> crates\nvv-actors\src\destruct.rs:19:9
+   |
+18 | pub struct Stage {
+   |            ----- fields in this struct
+19 |     pub index: u8,
+   |         ^^^^^
+20 |     pub flags: u8,
+21 |     pub self_damage: i32,
+   |         ^^^^^^^^^^^
+22 |     pub explosion: u32,
+23 |     pub debris: u32,
+   |         ^^^^^^
+   |
+   = note: `Stage` has derived impls for the traits `Debug` and `Clone`, but these are intentionally ignored during dead code analysis
+   = note: `#[warn(dead_code)]` (part of `#[warn(unused)]`) on by default
+
+warning: function `left_hand_parts` is never used
+  --> crates\nvv-actors\src\firstperson.rs:42:8
+   |
+42 | pub fn left_hand_parts(actors: &ActorForms, resolver: &Resolver, out: &mut Out) -> Vec<PartSpec> {
+   |        ^^^^^^^^^^^^^^^
+
+warning: function `weapon_clips` is never used
+   --> crates\nvv-actors\src\firstperson.rs:307:8
+    |
+307 | pub fn weapon_clips(out: &mut Out, w: &fnv_combat::data::WeaponStats) -> String {
+    |        ^^^^^^^^^^^^
+
+   Compiling fnv-voice v0.9.0 (C:\dev\NewVitas\nvforever\crates\fnv-voice)
+   Compiling nvv-fos v0.1.0 (C:\dev\NewVitas\newvitas\crates\nvv-fos)
+   Compiling fnv-ai v0.9.0 (C:\dev\NewVitas\nvforever\crates\fnv-ai)
+warning: `nvv-actors` (bin "nvv-actors") generated 3 warnings
+   Compiling nvv-dialogue v0.1.0 (C:\dev\NewVitas\newvitas\crates\nvv-dialogue)
+    Finished `release` profile [optimized + debuginfo] target(s) in 20m 19s
+Cooker in C:\dev\NewVitas\newvitas\dist\newvitas-cooker (96 MiB)

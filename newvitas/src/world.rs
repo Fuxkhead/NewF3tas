@@ -558,6 +558,10 @@ pub struct World {
     moddable_for: (Option<u32>, bool),
     /// Actors' flying shots fired this frame, launched by the flights' step.
     npc_launch: Vec<(usize, u32, u32, NpcShot)>,
+    /// The thrown explosive each rival with a built-in gun carries beside it (None: none),
+    /// and the seconds to its next throw ([`World::rival_throws`]).
+    rival_bombs: HashMap<u32, Option<u32>>,
+    rival_throw_in: HashMap<u32, f32>,
     /// Whether the actor in reach can be pickpocketed (actor, answer, when asked).
     steal_ok: (u32, bool, f32),
     cross_buffer: nvv_game::controls::Buffered<()>,
@@ -963,6 +967,8 @@ pub struct World {
     /// about z, half extents) and the (trigger, actor) pairs touching them.
     triggers: Vec<(u32, Place, Vec3, f32, Vec3)>,
     inside_triggers: std::collections::BTreeSet<(u32, u32)>,
+    /// Actors logged standing just outside a trigger (trigger, actor), once each.
+    near_triggers: std::collections::BTreeSet<(u32, u32)>,
     /// Merchants' containers (`actors/vendors.txt`: merchant reference, container) and the
     /// trade under way (phase 9).
     vendors: std::collections::HashMap<u32, u32>,
@@ -1864,6 +1870,8 @@ pub fn load() -> Option<World> {
             l
         },
         npc_launch: Vec::new(),
+        rival_bombs: HashMap::new(),
+        rival_throw_in: HashMap::new(),
         steal_ok: (0, false, 0.0),
         cross_buffer: nvv_game::controls::Buffered::default(),
         draw_clips_for: None,
@@ -2197,6 +2205,7 @@ pub fn load() -> Option<World> {
             t
         },
         inside_triggers: Default::default(),
+        near_triggers: Default::default(),
         vendors: {
             let v: std::collections::HashMap<u32, u32> = std::fs::read_to_string(Path::new(config::cooked_dir()).join("actors").join("vendors.txt"))
                 .unwrap_or_default()
@@ -2348,6 +2357,9 @@ const VISTA_CORRIDOR: f32 = 20000.0;
 enum NpcShot {
     Gun { hit: bool, roll: f32 },
     Throw,
+    /// A throw at another actor (where it stands), of an explosive the thrower carries
+    /// beside its gun and keeps (Liberty Prime's nukes).
+    ThrowAt(Vec3),
 }
 
 /// The cooked fire texture of the dynamite's and frag grenade's explosions (`weapon/*.txt`
@@ -3973,7 +3985,7 @@ impl World {
                 }
             }
             let free = crate::mem::vram_free();
-            if self.inside.is_some() && low(free) {
+            if self.inside.is_some() && low(free) && crate::gfxtest::get().relief {
                 {
                     if let Loaded::Streamed(w, lod) = &mut self.scene {
                         let held = w.stats.resident_gpu_bytes + lod.as_ref().map_or(0, |l| l.stats.resident_gpu_bytes);
@@ -4037,19 +4049,31 @@ impl World {
                 }
                 let (light, clear) = nvv_render::sky::interior_light(i);
                 let light = pipboy_lit(self.pipboy_light, self.eye, self.blast_light, graded(light));
-                w.draw(&mut self.renderer, &viewproj, cam, &light, clear, config::SMALL_DISTANCE);
-                if let Some(a) = &self.actors {
+                let test = crate::gfxtest::get();
+                if test.world {
+                    w.draw(&mut self.renderer, &viewproj, cam, &light, clear, config::SMALL_DISTANCE);
+                } else {
+                    self.renderer.begin(&viewproj, cam, &light, clear);
+                    self.renderer.end();
+                }
+                if let (Some(a), true) = (&self.actors, test.actors) {
                     let planes = nvv_render::cooked::frustum_planes(&viewproj);
                     let al = pipboy_lit(self.pipboy_light, self.eye, self.blast_light, graded(nvv_render::sky::interior_actor_light(i)));
                     a.borrow_mut().draw(&mut self.renderer, Place::Interior(*cell), &viewproj, &planes, cam, &al, self.seconds, &spawn_job);
                     self.renderer.end();
                 }
                 let al = pipboy_lit(self.pipboy_light, self.eye, self.blast_light, graded(nvv_render::sky::interior_actor_light(i)));
-                self.draw_body(&viewproj, cam, &al, dt);
+                if test.body {
+                    self.draw_body(&viewproj, cam, &al, dt);
+                }
                 self.blast_fx.draw(&mut self.renderer, &viewproj, self.proj.y_axis.y * 272.0);
-                self.draw_gun(dir, &al);
+                if test.gun {
+                    self.draw_gun(dir, &al);
+                }
                 self.draw_vats(&viewproj);
-                self.hud(dt);
+                if test.hud {
+                    self.hud(dt);
+                }
                 self.draw_lockpick_now();
                 return FrameInfo { draws: self.renderer.stats.draws, triangles: self.renderer.stats.triangles };
             }
@@ -7579,10 +7603,16 @@ impl World {
         // The other actors in the triggers near the player (a script's `OnTrigger <actor>`
         // block: VCG01DocMitchellChairTriggerSCRIPT waits for Doc Mitchell in his chair
         // before the psych test).
+        // An actor is in when its body overlaps the box, as the game tests it with the
+        // actor's collision (not one point at its waist): Liberty Prime, hundreds of units
+        // wide, stops at the first energy gate's collision with his feet short of the
+        // trigger in front of it (MQ11LDTrigEvent01a), and the gate never went down
+        // (2026-12-11).
+        let mut near_logs = Vec::new();
         if let Some(a) = &self.actors {
             let a = a.borrow();
             for (id, place, c, rz, h) in &self.triggers {
-                if *place != here || (p - *c).length() > 3000.0 || !self.game.ref_enabled(*id) {
+                if *place != here || (p - *c).length() > 6000.0 || !self.game.ref_enabled(*id) {
                     continue;
                 }
                 let (s, co) = rz.sin_cos();
@@ -7591,16 +7621,41 @@ impl World {
                     if st.dead || a.hidden.contains(&i) || a.placed[i].place != here {
                         continue;
                     }
-                    let d = st.pos + Vec3::Z * 60.0 - *c;
-                    if d.length() > h.length() + 60.0 {
+                    // The body: from the feet up to twice the bounds' centre height, as
+                    // wide as a quarter of the bounds (a person about 20 units, Prime a few
+                    // hundred).
+                    let feet = st.pos;
+                    let (bc, br) = a.bounds(i).unwrap_or((feet + Vec3::Z * 60.0, 80.0));
+                    let height = (2.0 * (bc.z - feet.z)).clamp(60.0, 2000.0);
+                    let half_w = (br * 0.25).clamp(12.0, 400.0);
+                    let mid = feet + Vec3::Z * (height * 0.5);
+                    let d = mid - *c;
+                    if d.length() > h.length() + half_w + height {
                         continue;
                     }
                     let local = Vec3::new(d.x * co - d.y * s, d.x * s + d.y * co, d.z);
-                    if local.x.abs() <= h.x && local.y.abs() <= h.y && local.z.abs() <= h.z {
-                        now.insert((*id, a.placed[i].form_id));
+                    let gap = Vec3::new(local.x.abs() - h.x - half_w, local.y.abs() - h.y - half_w, local.z.abs() - h.z - height * 0.5);
+                    let who = a.placed[i].form_id;
+                    if gap.x <= 0.0 && gap.y <= 0.0 && gap.z <= 0.0 {
+                        now.insert((*id, who));
+                    } else if gap.max_element() < 400.0 && self.near_triggers.len() < 512 && self.near_triggers.insert((*id, who)) {
+                        near_logs.push(format!(
+                            "Trigger {id:08X}: {who:08X} stands just outside it (by {:.0}, {:.0}, {:.0}; feet at ({:.0}, {:.0}, {:.0}), body {:.0} wide, {:.0} high)",
+                            gap.x.max(0.0),
+                            gap.y.max(0.0),
+                            gap.z.max(0.0),
+                            feet.x,
+                            feet.y,
+                            feet.z,
+                            half_w * 2.0,
+                            height
+                        ));
                     }
                 }
             }
+        }
+        for l in near_logs {
+            crate::info!("{l}");
         }
         for &(t, who) in now.difference(&self.inside_triggers) {
             let ok = self.game.trigger_event_by(t, 0, who, false);
@@ -11923,6 +11978,58 @@ impl World {
         self.impacts.push((at, id, 0.0, life.max(0.35), size, tint));
     }
 
+    /// Rivals (actors fighting actors) whose gun is part of their body and that carry a
+    /// thrown explosive beside it throw one every few seconds at what they fight, within
+    /// its reach, keeping their supply: Liberty Prime lobs his nukes at the Enclave on the
+    /// march to the Purifier as well as firing his eye laser [FO3 MQ11LibertyPrime: CNTO
+    /// LibertyPrimeWeapBomb, CSLibertyPrime]; he only fired the laser (2026-12-11).
+    fn rival_throws(&mut self, dt: f32) {
+        if self.combat.rivals.is_empty() {
+            self.rival_throw_in.clear();
+            return;
+        }
+        if self.actors.is_none() {
+            return;
+        }
+        let here = self.here();
+        let rivals: Vec<(u32, usize, Option<u32>)> = self.combat.rivals.iter().map(|(&r, &(t, w))| (r, t, w)).collect();
+        self.rival_throw_in.retain(|r, _| rivals.iter().any(|(x, ..)| x == r));
+        for (r, t, gun) in rivals {
+            if !gun.and_then(|w| self.game.weapon_stats(w)).is_some_and(|s| s.embedded) {
+                continue;
+            }
+            let bomb = match self.rival_bombs.get(&r) {
+                Some(b) => *b,
+                None => {
+                    let b = self.game.npc_explosive(r);
+                    self.rival_bombs.insert(r, b);
+                    b
+                }
+            };
+            let (Some(bomb), Some(&i)) = (bomb, self.ai_index.get(&r)) else { continue };
+            let wait = self.rival_throw_in.entry(r).or_insert(3.0);
+            *wait -= dt;
+            if *wait > 0.0 {
+                continue;
+            }
+            let (from, to, ok) = {
+                let Some(a) = self.actors.as_ref().map(|a| a.borrow()) else { return };
+                let ok = i < a.placed.len() && t < a.placed.len() && !a.states[i].dead && !a.states[t].dead && a.placed[i].place == here && a.placed[t].place == here;
+                if !ok {
+                    (Vec3::ZERO, Vec3::ZERO, false)
+                } else {
+                    (a.states[i].pos, a.states[t].pos + Vec3::Z * 30.0, true)
+                }
+            };
+            if !ok || !(500.0..=5000.0).contains(&from.distance(to)) {
+                self.rival_throw_in.insert(r, 1.0);
+                continue;
+            }
+            self.rival_throw_in.insert(r, 7.0);
+            self.npc_launch.push((i, r, bomb, NpcShot::ThrowAt(to)));
+        }
+    }
+
     /// An actor's shot with a weapon whose projectile flies (plasma, missiles, grenades): it
     /// leaves from the actor's gun toward the player's chest, off by a miss's spread when the
     /// shot was rolled a miss, and its hit or its blast is the game's when it gets there
@@ -11938,7 +12045,12 @@ impl World {
             (a.states[i].pos, a.states[i].rot_z)
         };
         let fwd = Vec3::new(facing.sin(), facing.cos(), 0.0);
-        let origin = from + Vec3::Z * 110.0 + fwd * 30.0;
+        // A big thrower's hand is high up (Liberty Prime): three quarters of its height.
+        let hand = match shot {
+            NpcShot::ThrowAt(_) => actors.borrow().bounds(i).map_or(110.0, |(c, _)| ((c.z - from.z) * 1.5).max(110.0)),
+            _ => 110.0,
+        };
+        let origin = from + Vec3::Z * hand + fwd * 30.0;
         let speed_mult = cd.forms.weapons.get(&fnv_sim::FormId(weapon)).and_then(|w| w.projectile_speed_mult);
         let (d, n) = match shot {
             NpcShot::Gun { hit, roll } => {
@@ -11964,6 +12076,12 @@ impl World {
                 }
                 actors.borrow_mut().held.remove(&i);
                 (d, 1)
+            }
+            NpcShot::ThrowAt(target) => {
+                let speed = p.speed * speed_mult.unwrap_or(1.0);
+                let gravity = p.fall() * nvv_game::projectiles::GRAVITY;
+                let Some(dir) = fnv_combat::vats::lob_dir(origin.into(), target.into(), speed, gravity) else { return false };
+                (Vec3::from(dir), 1)
             }
         };
         let def = self.npc_weapons.entry(weapon).or_insert_with(|| nvv_game::weapon::WeaponDef::load_id(Path::new(config::cooked_dir()), weapon)).clone();
@@ -12575,6 +12693,7 @@ impl World {
                         let name = self.npc_weapons.get(&w).and_then(|d| d.as_ref()).map_or("throwable", |d| d.name.as_str());
                         crate::info!("NPC attack: {f:08X} throws {name} ({w:08X}), one used");
                     }
+                    NpcShot::ThrowAt(at) => crate::info!("NPC fight: {f:08X} throws {w:08X} at ({:.0}, {:.0}, {:.0})", at.x, at.y, at.z),
                 }
             }
         }
@@ -13352,6 +13471,7 @@ impl World {
         }
         self.fly(dir, dt);
         let rolls: Vec<f32> = (0..24).map(|_| self.roll()).collect();
+        self.rival_throws(dt);
         let Some(actors) = &self.actors else { return };
         let place = self.here();
         let scene = &self.scene;
@@ -13408,6 +13528,7 @@ impl World {
         // game's last hit) [NVForever combat-rules.md, dismemberment.md §2].
         for (k, h) in std::mem::take(&mut ev.npc_hits).into_iter().enumerate() {
             let (pick_roll, roll) = (rolls[(k * 2 + 3) % rolls.len()], rolls[(k * 2 + 4) % rolls.len()]);
+            let struck_at = actors.borrow().states.get(h.target).map(|s| s.pos + Vec3::Z * 60.0);
             let (attacker, target, part, gun_sound, at, name, victim) = {
                 let a = actors.borrow();
                 let parts = self.combat.parts.get(&a.placed[h.target].skeleton).filter(|p| !p.is_empty());
@@ -13419,6 +13540,11 @@ impl World {
                 self.sound.effect_at(&files, at + Vec3::new(0.0, 0.0, 110.0), min, max, self.eye, dir, 1.0);
             } else {
                 self.sound.creature(attacker, "attack", at, self.eye, dir);
+            }
+            // A beam that does its damage by an explosion sets it off where it struck
+            // (Liberty Prime's laser: PrimeLaserExplosion); its blast is dealt as any.
+            if let (true, Some(x), Some(p)) = (h.shot, h.weapon.and_then(|w| self.game.beam_explosion(w)), struck_at) {
+                self.script_blasts.push((x, p, attacker));
             }
             if h.raw <= 0.0 || !self.game.running() {
                 continue;
@@ -15555,7 +15681,12 @@ impl World {
             let Some(s) = cd.forms.weapons.get(&fnv_sim::FormId(*w)) else { return 0 };
             let proj = want.projectile.is_some() && s.projectile == want.projectile;
             let anim = want.anim_type.is_some() && s.anim_type == want.anim_type;
-            u32::from(proj) * 2 + u32::from(anim) * 3
+            // Of its kind first: an energy weapon stands in for an energy weapon (the same
+            // resistance and skill). Liberty Prime's laser (a pistol's animation in Fallout
+            // 3) fired as a 10mm submachine gun (2026-12-11).
+            let resist = want.resist.is_some() && s.resist == want.resist;
+            let skill = want.skill.is_some() && s.skill == want.skill;
+            u32::from(proj) * 8 + u32::from(resist) * 4 + u32::from(skill) * 2 + u32::from(anim)
         };
         let best = list.iter().filter(|w| **w != id).map(|w| (score(w), *w)).filter(|(k, _)| *k > 0).max_by_key(|(k, w)| (*k, std::cmp::Reverse(*w)))?;
         let d = nvv_game::weapon::WeaponDef::load_id(Path::new(config::cooked_dir()), best.1).filter(|d| d.model.is_some())?;
