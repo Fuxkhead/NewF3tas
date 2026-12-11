@@ -13311,8 +13311,10 @@ impl World {
                 let (files, min, max) = (g.files.clone(), g.min, g.max);
                 self.sound.effect_at(&files, at + Vec3::new(0.0, 0.0, 110.0), min, max, self.eye, dir, 1.0);
             }
-            let hit = u.always_hit || gun.as_ref().map_or(dist <= BLOW_REACH, |g| pick < nvv_game::arms::hit_chance(g, dist).max(0.35));
             let is_actor = u.target == 0x14 || self.ai_index.contains_key(&u.target);
+            // An object or a marker stands still: a shot at it does not miss (Liberty
+            // Prime's first shot at MQ11PartyTarget03 missed and his use was spent, 2026-12-12).
+            let hit = u.always_hit || !is_actor || gun.as_ref().map_or(dist <= BLOW_REACH, |g| pick < nvv_game::arms::hit_chance(g, dist).max(0.35));
             let mut said = String::new();
             if hit && !u.no_damage {
                 if is_actor {
@@ -16771,6 +16773,16 @@ impl World {
                 let a = self.actors.as_ref().unwrap().borrow();
                 (a.placed[i].name.clone(), (a.states[i].pos - feet).truncate().length())
             };
+            // A giant does not run from the player's stray shot: Liberty Prime (19264
+            // health, his confidence read as 0 here) fled at one hit and left his march
+            // (2026-12-12) [design: bounds wider than 300 units, as the fight's giants].
+            let giant = self.actors.as_ref().is_some_and(|a| a.borrow().bounds(i).is_some_and(|(_, rad)| rad > 300.0));
+            if flees && giant {
+                if self.stray_told.insert(r) {
+                    crate::info!("NPCs: {name} stands its ground: a giant does not flee from the player");
+                }
+                continue;
+            }
             if flees {
                 if self.combat.fleeing.insert(r, false).is_none() {
                     self.combat.arms.hostile.remove(&r);
