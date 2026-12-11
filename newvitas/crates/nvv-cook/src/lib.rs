@@ -18,6 +18,8 @@ pub const MEDIUM_RADIUS: f32 = 500.0;
 /// Batches are grouped per square of this many units inside a cell, so the frustum and the
 /// distance limits cull a part of a cell instead of all of it.
 pub const CHUNK: f32 = 1024.0;
+/// The width chunks cover around a cell's origin (`chunk_of`): 16 chunks a side.
+pub const CHUNK_SPAN: f32 = 16384.0;
 /// Vertices per batch at most (a single larger part keeps its own batch): smaller uploads let
 /// the Vita stream cells within its per-frame upload budget (one 1.5 MiB batch took 20 ms).
 pub const MAX_BATCH_VERTICES: usize = 16384;
@@ -379,10 +381,17 @@ impl Batches {
 }
 
 /// Chunk index (0..16) of a cell-local point (origin at the cell centre).
+/// The chunk of a point `local` units from the cell's origin: squares of [`CHUNK`] over
+/// [`CHUNK_SPAN`] around it (16 x 16, all a `u8` holds). An exterior cell (4,096 units)
+/// uses the middle 4 x 4. The span was one exterior cell's: an interior wider than that
+/// (Raven Rock's levels, 1.1 million triangles) had everything past 2,048 units from its
+/// middle clamped into the edge chunks, batches as big as the place that no frustum ever
+/// culled, and 12 FPS (device log 2026-12-11).
 fn chunk_of(local: [f32; 2]) -> u8 {
-    let per_side = (4096.0 / CHUNK) as i32;
-    let cx = (((local[0] + 2048.0) / CHUNK).floor() as i32).clamp(0, per_side - 1);
-    let cy = (((local[1] + 2048.0) / CHUNK).floor() as i32).clamp(0, per_side - 1);
+    let per_side = (CHUNK_SPAN / CHUNK) as i32;
+    let half = CHUNK_SPAN * 0.5;
+    let cx = (((local[0] + half) / CHUNK).floor() as i32).clamp(0, per_side - 1);
+    let cy = (((local[1] + half) / CHUNK).floor() as i32).clamp(0, per_side - 1);
     (cy * per_side + cx) as u8
 }
 

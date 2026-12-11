@@ -5769,11 +5769,27 @@ impl World {
                             // went at her bare-handed with his laser pistol unread, never
                             // reached her, and the scene that kills Dad never went on
                             // (2026-12-11).
-                            let w = g
-                                .world
-                                .peek(id)
-                                .and_then(|s| s.inventory.as_ref())
-                                .and_then(|inv| inv.equipped().into_iter().find(|w| self.combat.arms.guns.contains_key(&w.0) || self.combat.arms.attacks.contains_key(&w.0) || g.data.sig(*w).as_ref() == Some(b"WEAP")))
+                            // A creature holds its weapons without equipping them: the
+                            // first weapon it carries then (a known gun first). Raven Rock's
+                            // control-room sentry bots, turned on the two Enclave guards by
+                            // MQ09ControlRoomSentryBotScript, carried their gatling laser
+                            // unequipped, went at the guards "up close", never hurt them, and
+                            // the door to Eden stayed locked (device log 2026-12-11).
+                            let inv = g.world.peek(id).and_then(|s| s.inventory.as_ref());
+                            let usable = |w: &fnv_sim::FormId| self.combat.arms.guns.contains_key(&w.0) || self.combat.arms.attacks.contains_key(&w.0) || g.data.sig(*w).as_ref() == Some(b"WEAP");
+                            let w = inv
+                                .and_then(|inv| inv.equipped().into_iter().find(|w| usable(w)))
+                                .or_else(|| {
+                                    // What it carries; a reference whose inventory was not
+                                    // made yet, its base's items.
+                                    let mut carried: Vec<fnv_sim::FormId> = inv.map(|inv| inv.iter().filter(|&(_, n)| n > 0).map(|(w, _)| w).collect()).unwrap_or_default();
+                                    if carried.is_empty() {
+                                        if let Some(es) = g.world.peek(id).and_then(|s| g.world.forms.entries(s.base)) {
+                                            carried = es.iter().filter(|e| e.count > 0).map(|e| e.item).collect();
+                                        }
+                                    }
+                                    carried.iter().copied().find(|w| self.combat.arms.guns.contains_key(&w.0)).or_else(|| carried.iter().copied().find(|w| usable(w)))
+                                })
                                 .map(|w| w.0);
                             if let Some(w) = w.filter(|w| !self.combat.arms.guns.contains_key(w) && !self.combat.arms.attacks.contains_key(w)) {
                                 self.rival_arms.push(w);
