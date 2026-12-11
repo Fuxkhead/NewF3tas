@@ -1,5 +1,6 @@
 //! New Vitas boot test (Rust): memory budget (DMR), cores (CapUnlocker), vitaGL at a locked
 //! 30 FPS, structured logs, and a first run of NVForever's BSA reader on the Vita.
+#![cfg_attr(target_os = "vita", feature(linkage))]
 
 mod audio;
 mod config;
@@ -48,6 +49,7 @@ mod input;
 mod intro;
 mod ime;
 mod gfx;
+mod gfxtest;
 mod halfdds;
 mod jobs;
 #[macro_use]

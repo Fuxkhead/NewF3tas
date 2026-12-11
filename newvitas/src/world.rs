@@ -1210,7 +1210,10 @@ fn renderer() -> Option<Renderer> {
         })
     };
     match Renderer::new(gl, true) {
-        Ok(r) => Some(r),
+        Ok(mut r) => {
+            r.textures.gxm_direct &= crate::gfxtest::get().gxm_direct;
+            Some(r)
+        }
         Err(e) => {
             crate::error!("World: renderer failed: {e}");
             None
@@ -3961,7 +3964,7 @@ impl World {
             self.inside_vram_check = 0.0;
             let free = crate::mem::vram_free();
             let low = |f: usize| (f > 0 || cfg!(target_os = "vita")) && f < INSIDE_VRAM_LOW;
-            if low(free) {
+            if low(free) && crate::gfxtest::get().prune {
                 let n = self.renderer.textures.prune_unused(&self.renderer.gl);
                 let now_free = crate::mem::vram_free();
                 if n > 0 && self.vram_logged.is_none_or(|t| t.elapsed().as_secs_f32() > 10.0) {
@@ -3979,7 +3982,7 @@ impl World {
                             if let Some(l) = lod {
                                 l.clear(&mut self.renderer);
                             }
-                            let extra = self.renderer.textures.prune_unused(&self.renderer.gl);
+                            let extra = if crate::gfxtest::get().prune { self.renderer.textures.prune_unused(&self.renderer.gl) } else { 0 };
                             crate::info!(
                                 "VMEM relief indoors ({:.1} MiB free): the outside's cells and LOD freed ({:.1} MiB), {} unused textures; now {:.1} MiB free",
                                 free as f32 / MIB as f32,
@@ -4105,7 +4108,7 @@ impl World {
             let budget = self.renderer.textures.budget_bytes;
             let pruned = self.renderer.textures.prune(&self.renderer.gl, budget);
             let vram_free = crate::mem::vram_free();
-            if vram_free > 0 && vram_free < 10 * 1024 * 1024 {
+            if vram_free > 0 && vram_free < 10 * 1024 * 1024 && crate::gfxtest::get().prune {
                 let extra = self.renderer.textures.prune_unused(&self.renderer.gl);
                 if pruned + extra > 0 {
                     crate::info!("VMEM relief ({:.1} MiB free): pruned {} + {} unused textures", vram_free as f32 / MIB as f32, pruned, extra);

@@ -20,14 +20,50 @@ fn shader_compiler_present() -> bool {
     Path::new("ur0:data/libshacccg.suprx").exists() || Path::new("ur0:data/external/libshacccg.suprx").exists()
 }
 
+/// vitaGL's `vglSetParamBufferSize` (before `vglInit`), linked weakly: a vitaGL without it
+/// leaves the parameter buffer as it is and says so in the log.
+#[cfg(target_os = "vita")]
+fn set_param_buffer(bytes: u32) {
+    extern "C" {
+        #[linkage = "extern_weak"]
+        static vglSetParamBufferSize: Option<unsafe extern "C" fn(u32)>;
+    }
+    match unsafe { vglSetParamBufferSize } {
+        Some(f) => {
+            unsafe { f(bytes) };
+            crate::info!("Graphics test: the GPU's parameter buffer asked for at {} MiB", bytes / MIB);
+        }
+        None => crate::warn!("Graphics test: this vitaGL has no vglSetParamBufferSize; the parameter buffer stays as it is"),
+    }
+}
+
+#[cfg(not(target_os = "vita"))]
+fn set_param_buffer(_bytes: u32) {}
+
 pub fn init() -> Option<Gfx> {
     if !shader_compiler_present() {
         crate::error!("libshacccg.suprx not found in ur0:data/: vitaGL cannot compile shaders. Install it with ShaRKBR33D.");
     }
+    // The test switches (gfxtest.txt), if any.
+    let test = crate::gfxtest::get();
+    let circular = if test.circular_mib > 0 { test.circular_mib * MIB } else { config::GL_CIRCULAR_POOL };
+    if test.from_file {
+        crate::info!(
+            "Graphics test ({}): parameter buffer {}, circular pool {} MiB, whole DXT chains {}, unused textures let go {}",
+            crate::gfxtest::FILE,
+            if test.param_mib > 0 { format!("{} MiB", test.param_mib) } else { "vitaGL's own".to_string() },
+            circular / MIB,
+            test.gxm_direct,
+            test.prune
+        );
+    }
     // vitaGL's garbage collector runs on core 2, away from the main thread.
     unsafe {
         sys::vglSetupGarbageCollector(0x1000_0101, cpu::core_mask(2));
-        sys::vglSetCircularPoolSize(config::GL_CIRCULAR_POOL);
+        sys::vglSetCircularPoolSize(circular);
+    }
+    if test.param_mib > 0 {
+        set_param_buffer(test.param_mib * MIB);
     }
 
     // Leave everything but GL_RAM_POOL of main RAM free, keeping at least KERNEL_USER_RESERVE
@@ -67,7 +103,7 @@ pub fn init() -> Option<Gfx> {
         config::TARGET_FPS,
         vram_pool as f32 / MIB as f32,
         ram_pool as f32 / MIB as f32,
-        config::GL_CIRCULAR_POOL as f32 / MIB as f32,
+        circular as f32 / MIB as f32,
         phycont_pool as f32 / MIB as f32
     );
     if vram_pool == 0 {
