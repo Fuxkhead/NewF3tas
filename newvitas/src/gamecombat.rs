@@ -1197,6 +1197,17 @@ impl GameLayer {
     /// What a shot of `weapon` (modded, with optional `loaded` ammo override) sends flying,
     /// when that projectile is not hitscan (a grenade, a missile, a plasma bolt, a spear)
     /// and the rules are in.
+    /// Whether `weapon`'s shot (with `loaded` ammunition) goes through Havok's Transparent
+    /// Small layer (the see-through triangles: chain-link, grating, the holding cells'
+    /// glass): only a projectile flagged "Pass Through Small Transparent" does [documented:
+    /// GECK wiki "Collision layer"; fnv-phys `layers::shot_ignores`].
+    pub fn shot_passes_small_transparent(&self, weapon: u32, loaded: Option<u32>) -> bool {
+        let Some(cd) = data() else { return false };
+        let Some(w) = self.modded_weapon_stats(weapon) else { return false };
+        let chain = cd.forms.chain_with(FormId(weapon), &w, loaded.map(FormId));
+        chain.projectile.and_then(|p| cd.forms.projectiles.get(&p)).is_some_and(|p| p.has("Pass Through Small Transparent"))
+    }
+
     pub fn flying_shot(&self, weapon: u32, loaded: Option<u32>) -> Option<(&'static fnv_combat::data::ProjectileStats, fnv_combat::data::ShotChain)> {
         let cd = data()?;
         let w = self.modded_weapon_stats(weapon)?;

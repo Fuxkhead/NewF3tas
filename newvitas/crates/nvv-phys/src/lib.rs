@@ -354,7 +354,8 @@ impl CollisionWorld {
 
 /// Where along the segment `a`..`a + d` (0 to 1) it crosses triangle `t`, if it does
 /// (Möller–Trumbore, both faces).
-fn segment_at(a: Vec3, d: Vec3, t: &[Vec3; 3]) -> Option<f32> {
+/// Where the segment from `a` along `d` crosses triangle `t`, as a fraction of `d`.
+pub fn segment_at(a: Vec3, d: Vec3, t: &[Vec3; 3]) -> Option<f32> {
     let (e1, e2) = (t[1] - t[0], t[2] - t[0]);
     let p = d.cross(e2);
     let det = e1.dot(p);

@@ -240,6 +240,11 @@ pub struct Combat {
     pub pellets: Vec<Vec3>,
     /// The next shot's reach when shorter than a gun's (a melee strike), taken with it.
     pub shot_range: Option<f32>,
+    /// How far each of the shot's lines (`pellets`, or the view alone) runs before a wall:
+    /// a shot stops there (the world's collision, set by the caller each shot). Without
+    /// it the line met any actor in range, through walls and the holding cells' glass
+    /// (Vault 87, 2026-12-11).
+    pub shot_walls: Vec<f32>,
     /// The blow this frame is a melee swing (a sweep, not a line): see `update`.
     pub melee_swing: bool,
     /// NVForever's game decides who turns on the player when hit (its grudge, its
@@ -360,7 +365,7 @@ impl Combat {
     }
 
     pub fn new() -> Combat {
-        Combat { health: PLAYER_HEALTH, max_health: PLAYER_HEALTH, dead_for: None, target: None, hit_flash: 0.0, bitten: Vec::new(), kills: 0, engaged: 0, sneaking: false, danger: 0, detect: HashMap::new(), detect_live: false, chases: HashMap::new(), paths: (0, 0), arms: Arms::default(), natural_attacks: HashMap::new(), creature_catalogue: Catalogue::default(), creature_swings: HashMap::new(), peaceful: Default::default(), immobile: Default::default(), fleeing: HashMap::new(), fetch: HashMap::new(), rivals: HashMap::new(), aim: HashMap::new(), burst: HashMap::new(), delay_mult: HashMap::new(), since_shot: HashMap::new(), weapon_attacks: HashMap::new(), parts: HashMap::new(), queued_parts: Vec::new(), pellets: Vec::new(), shot_range: None, melee_swing: false, game_decides: false, near: Vec::new(), bodies: Vec::new(), near_age: 0.0, near_key: None, rng: 0x2545_f491 }
+        Combat { health: PLAYER_HEALTH, max_health: PLAYER_HEALTH, dead_for: None, target: None, hit_flash: 0.0, bitten: Vec::new(), kills: 0, engaged: 0, sneaking: false, danger: 0, detect: HashMap::new(), detect_live: false, chases: HashMap::new(), paths: (0, 0), arms: Arms::default(), natural_attacks: HashMap::new(), creature_catalogue: Catalogue::default(), creature_swings: HashMap::new(), peaceful: Default::default(), immobile: Default::default(), fleeing: HashMap::new(), fetch: HashMap::new(), rivals: HashMap::new(), aim: HashMap::new(), burst: HashMap::new(), delay_mult: HashMap::new(), since_shot: HashMap::new(), weapon_attacks: HashMap::new(), parts: HashMap::new(), queued_parts: Vec::new(), pellets: Vec::new(), shot_range: None, shot_walls: Vec::new(), melee_swing: false, game_decides: false, near: Vec::new(), bodies: Vec::new(), near_age: 0.0, near_key: None, rng: 0x2545_f491 }
     }
 
     pub fn committed_weapon(&self, actor: u32) -> Option<u32> {
@@ -420,7 +425,9 @@ impl Combat {
             let lines: Vec<Vec3> = if self.pellets.is_empty() { vec![dir] } else { std::mem::take(&mut self.pellets) };
             let n = lines.len() as u32;
             let range = self.shot_range.take().unwrap_or(SHOT_RANGE);
-            for d in lines {
+            let walls = std::mem::take(&mut self.shot_walls);
+            for (k, d) in lines.into_iter().enumerate() {
+                let range = walls.get(k).map_or(range, |w| range.min(*w));
                 let live = actors.hit_in(near.iter().copied(), place, eye, d, range);
                 // A corpse nearer than what the line meets stops it.
                 if let Some((ci, t, bone)) = actors.corpse_in(near.iter().copied(), place, eye, d.normalize_or_zero(), range) {
@@ -479,6 +486,7 @@ impl Combat {
             }
         }
         self.pellets.clear();
+        self.shot_walls.clear();
         self.melee_swing = false;
         for (i, damage, part, ph) in hits {
             if !alive || actors.states[i].dead {

@@ -13232,6 +13232,31 @@ impl World {
                 shot = None;
             }
         }
+        // Where each of the shot's lines meets the world first: the shot stops there. The
+        // see-through triangles stop it too (the holding cells' glass in Vault 87, the
+        // chain-link) unless its projectile passes Transparent Small; a closed door's
+        // moving collision stops it. Before, a shot met any actor in range through walls
+        // and windows (Sid shot through his cell's glass, 2026-12-11).
+        if shot.is_some() && melee_reach.is_none() {
+            const SHOT_REACH: f32 = 6000.0;
+            let passes = self.game.shot_passes_small_transparent(self.gun.def.id, loaded);
+            let lines: Vec<Vec3> = if self.combat.pellets.is_empty() { vec![dir] } else { self.combat.pellets.clone() };
+            let eye = self.eye;
+            let mut walls = Vec::with_capacity(lines.len());
+            for d in &lines {
+                let end = eye + *d * SHOT_REACH;
+                let land = self.terrain_fraction(eye, end, 0.0, 48.0);
+                let wall = if passes { self.collision.sight_first(eye, end) } else { self.collision.segment_first(eye, end) };
+                let mut k = wall.map_or(1.0, |(t, _)| t).min(land);
+                for t in &self.loose_walls {
+                    if let Some(x) = nvv_phys::segment_at(eye, end - eye, t) {
+                        k = k.min(x);
+                    }
+                }
+                walls.push(k * SHOT_REACH);
+            }
+            self.combat.shot_walls = walls;
+        }
         self.fly(dir, dt);
         let rolls: Vec<f32> = (0..24).map(|_| self.roll()).collect();
         let Some(actors) = &self.actors else { return };
@@ -13240,6 +13265,7 @@ impl World {
         let ground = |x: f32, y: f32| if matches!(place, Place::Exterior(_)) { scene.height_at(x, y) } else { None };
         // A line of sight: over the landscape (outside) and through no collision.
         let coll = &mut self.collision;
+        let loose = &self.loose_walls;
         let outside = matches!(place, Place::Exterior(_));
         let mut sight = |a: Vec3, b: Vec3| {
             if outside {
@@ -13251,7 +13277,12 @@ impl World {
                     }
                 }
             }
-            coll.sight_clear(a, b)
+            // Solid to the see-through triangles and the closed doors as well: this line
+            // is also where an actor in a fight may step (`combat::adjusted_footing`), and
+            // with sight's rule the Vault 87 centaurs walked out through their cells' glass
+            // and shut doors (2026-12-11). Havok's Transparent Small layer holds bodies; a
+            // shot passes it only when its projectile says so.
+            coll.segment_clear(a, b) && !loose.iter().any(|t| nvv_phys::segment_at(a, b - a, t).is_some())
         };
         let game_running = self.game.running();
         let ev = if self.live.is_some() {
