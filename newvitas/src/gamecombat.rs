@@ -1128,6 +1128,18 @@ impl GameLayer {
         p.1.explosion.or(chain.explosion).map(|x| x.0)
     }
 
+    /// What [`Self::beam_explosion`] sees of `weapon`, for the log.
+    pub fn beam_explosion_debug(&self, weapon: u32) -> String {
+        let Some(cd) = data() else { return "no combat data".into() };
+        let Some(w) = cd.forms.weapons.get(&FormId(weapon)) else { return "not among the weapons".into() };
+        let chain = cd.forms.chain_with(FormId(weapon), w, None);
+        let show = |p: Option<FormId>| match p.and_then(|p| cd.forms.projectiles.get(&p).map(|s| (p, s))) {
+            Some((p, s)) => format!("{:08X} ({:?}, hitscan {}, explosion {:?})", p.0, s.kind, s.has("Hitscan"), s.explosion.map(|x| format!("{:08X}", x.0))),
+            None => format!("{:?} (not read)", p.map(|p| format!("{:08X}", p.0))),
+        };
+        format!("its own projectile {}, the chain's {}, the chain's explosion {:?}", show(w.projectile), show(chain.projectile), chain.explosion.map(|x| format!("{:08X}", x.0)))
+    }
+
     pub fn spend_npc_throw(&mut self, actor: u32, weapon: u32) -> bool {
         let GameLayer::Running(g, ..) = self else { return false };
         let actor = FormId(actor);

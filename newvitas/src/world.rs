@@ -247,6 +247,11 @@ pub struct World {
     corpses_laid: usize,
     pose_check: f32,
     ai_speed: std::collections::HashMap<usize, f32>,
+    /// The NPC AI's last update (ms), whether this frame's was left for the next, and the
+    /// time owed to it ([`World::npc_ai`]: every other frame when it is slow).
+    npc_step_ms: f32,
+    npc_step_skipped: bool,
+    npc_step_owed: f32,
     /// The next actor whose presence and death are checked (a slice a frame), and whether
     /// the first pass over all of them is done (corpses placed dead then just lie).
     status_next: usize,
@@ -561,6 +566,8 @@ pub struct World {
     /// The thrown explosive each rival with a built-in gun carries beside it (None: none),
     /// and the seconds to its next throw ([`World::rival_throws`]).
     rival_bombs: HashMap<u32, Option<u32>>,
+    /// Weapons whose hits' explosion was logged once.
+    beam_told: std::collections::HashSet<u32>,
     rival_throw_in: HashMap<u32, f32>,
     /// Whether the actor in reach can be pickpocketed (actor, answer, when asked).
     steal_ok: (u32, bool, f32),
@@ -969,6 +976,8 @@ pub struct World {
     inside_triggers: std::collections::BTreeSet<(u32, u32)>,
     /// Actors logged standing just outside a trigger (trigger, actor), once each.
     near_triggers: std::collections::BTreeSet<(u32, u32)>,
+    /// Actors told once that a hit from the player was a stray shot (busy with an enemy).
+    stray_told: std::collections::HashSet<u32>,
     /// Merchants' containers (`actors/vendors.txt`: merchant reference, container) and the
     /// trade under way (phase 9).
     vendors: std::collections::HashMap<u32, u32>,
@@ -1645,6 +1654,9 @@ pub fn load() -> Option<World> {
         corpses_laid: 0,
         pose_check: 0.0,
         ai_speed: std::collections::HashMap::new(),
+        npc_step_ms: 0.0,
+        npc_step_skipped: false,
+        npc_step_owed: 0.0,
         status_next: 0,
         status_done: false,
         nearby: Nearby::default(),
@@ -1871,6 +1883,7 @@ pub fn load() -> Option<World> {
         },
         npc_launch: Vec::new(),
         rival_bombs: HashMap::new(),
+        beam_told: Default::default(),
         rival_throw_in: HashMap::new(),
         steal_ok: (0, false, 0.0),
         cross_buffer: nvv_game::controls::Buffered::default(),
@@ -2206,6 +2219,7 @@ pub fn load() -> Option<World> {
         },
         inside_triggers: Default::default(),
         near_triggers: Default::default(),
+        stray_told: Default::default(),
         vendors: {
             let v: std::collections::HashMap<u32, u32> = std::fs::read_to_string(Path::new(config::cooked_dir()).join("actors").join("vendors.txt"))
                 .unwrap_or_default()
@@ -5981,11 +5995,28 @@ impl World {
             }
         }
         let t_area = crate::now_us();
+        // With many walking (a battle: the march to the Purifier had 20, 22-30 ms an
+        // update, the frame 60-110 ms), the AI runs every other frame for both frames'
+        // time, and the walkers are carried on along their heading at their pace in the
+        // frame between [design: the original updates every frame, at three or four times
+        // the frame rate seen there; a walk's turns are a frame late at most].
+        let busy = self.npc_step_ms > 12.0 && dt < 0.1 && !paused;
+        let skip = busy && !self.npc_step_skipped;
         if !paused && g.dialogue.is_none() && talking_to.is_none() {
-            for l in gai.step(g, dt) {
-                crate::info!("{l}");
+            if skip {
+                self.npc_step_owed += dt;
+            } else {
+                let t = crate::now_us();
+                for l in gai.step(g, dt + self.npc_step_owed) {
+                    crate::info!("{l}");
+                }
+                self.npc_step_owed = 0.0;
+                self.npc_step_ms = crate::now_us().saturating_sub(t) as f32 / 1000.0;
             }
+        } else {
+            self.npc_step_owed = 0.0;
         }
+        self.npc_step_skipped = skip;
         let t_step = crate::now_us();
         // Drawn where the AI has them; a fight (New Vitas's) takes an actor over.
         let mut a = actors.borrow_mut();
@@ -6024,12 +6055,19 @@ impl World {
                 continue;
             }
             let s = &mut a.states[i];
-            let new = Vec3::from(feet);
-            let moved = (new - s.pos).truncate().length();
-            // A jump (a door, a script's MoveTo) is no walk.
-            let speed = if moved > 400.0 { 0.0 } else { moved / dt.max(1e-3) };
             let v = self.ai_speed.entry(i).or_insert(0.0);
-            *v += (speed - *v) * (dt * 6.0).min(1.0);
+            let new = if skip && *v > 10.0 && (Vec3::from(feet) - s.pos).truncate().length() < 400.0 {
+                // The frame between AI updates: on along its heading at its pace.
+                s.pos + Vec3::new(heading.sin(), heading.cos(), 0.0) * *v * dt
+            } else {
+                Vec3::from(feet)
+            };
+            if !skip {
+                let moved = (new - s.pos).truncate().length();
+                // A jump (a door, a script's MoveTo) is no walk.
+                let speed = if moved > 400.0 { 0.0 } else { moved / dt.max(1e-3) };
+                *v += (speed - *v) * (dt * 6.0).min(1.0);
+            }
             s.pos = new;
             if talking_to != Some(i) {
                 s.rot_z = heading;
@@ -7638,7 +7676,7 @@ impl World {
                     let who = a.placed[i].form_id;
                     if gap.x <= 0.0 && gap.y <= 0.0 && gap.z <= 0.0 {
                         now.insert((*id, who));
-                    } else if gap.max_element() < 400.0 && self.near_triggers.len() < 512 && self.near_triggers.insert((*id, who)) {
+                    } else if half_w >= 60.0 && gap.max_element() < 400.0 && self.near_triggers.len() < 512 && self.near_triggers.insert((*id, who)) {
                         near_logs.push(format!(
                             "Trigger {id:08X}: {who:08X} stands just outside it (by {:.0}, {:.0}, {:.0}; feet at ({:.0}, {:.0}, {:.0}), body {:.0} wide, {:.0} high)",
                             gap.x.max(0.0),
@@ -12046,11 +12084,14 @@ impl World {
         };
         let fwd = Vec3::new(facing.sin(), facing.cos(), 0.0);
         // A big thrower's hand is high up (Liberty Prime): three quarters of its height.
-        let hand = match shot {
-            NpcShot::ThrowAt(_) => actors.borrow().bounds(i).map_or(110.0, |(c, _)| ((c.z - from.z) * 1.5).max(110.0)),
-            _ => 110.0,
+        // Ahead of its body too, clear of those around it: Liberty Prime's first nukes
+        // went off 400 units up beside him and knocked out Sentinel Lyons and Sarah's
+        // squad each time (2026-12-12).
+        let (hand, ahead) = match shot {
+            NpcShot::ThrowAt(_) => actors.borrow().bounds(i).map_or((110.0, 30.0), |(c, r)| (((c.z - from.z) * 1.8).max(110.0), (r * 0.5).max(30.0))),
+            _ => (110.0, 30.0),
         };
-        let origin = from + Vec3::Z * hand + fwd * 30.0;
+        let origin = from + Vec3::Z * hand + fwd * ahead;
         let speed_mult = cd.forms.weapons.get(&fnv_sim::FormId(weapon)).and_then(|w| w.projectile_speed_mult);
         let (d, n) = match shot {
             NpcShot::Gun { hit, roll } => {
@@ -13543,8 +13584,14 @@ impl World {
             }
             // A beam that does its damage by an explosion sets it off where it struck
             // (Liberty Prime's laser: PrimeLaserExplosion); its blast is dealt as any.
-            if let (true, Some(x), Some(p)) = (h.shot, h.weapon.and_then(|w| self.game.beam_explosion(w)), struck_at) {
+            let beam = h.weapon.filter(|_| h.shot).and_then(|w| self.game.beam_explosion(w));
+            if let (Some(x), Some(p)) = (beam, struck_at) {
                 self.script_blasts.push((x, p, attacker));
+            }
+            if let Some(w) = h.weapon.filter(|_| h.shot) {
+                if self.beam_told.insert(w) {
+                    crate::info!("NPC fight: {w:08X}'s hits set off {} ({})", beam.map_or("no explosion".to_string(), |x| format!("explosion {x:08X}")), self.game.beam_explosion_debug(w));
+                }
             }
             if h.raw <= 0.0 || !self.game.running() {
                 continue;
@@ -16589,8 +16636,18 @@ impl World {
         for p in &self.detect_people {
             let Some(dbg) = self.game.package_debug(p.id) else { continue };
             if self.pkg_logged.get(&p.id) != Some(&dbg) {
-                let name = self.ai_index.get(&p.id).copied().and_then(|i| Some(self.actors.as_ref()?.borrow().placed[i].name.clone())).unwrap_or_default();
-                crate::info!("NPC AI: {name} ({:08X}) package now {dbg}", p.id);
+                let (name, drawn) = self.ai_index.get(&p.id).copied().and_then(|i| {
+                    let a = self.actors.as_ref()?.borrow();
+                    Some((a.placed[i].name.clone(), Some(a.states[i].pos)))
+                }).unwrap_or_default();
+                // Where it is drawn and where the game has it (a script's GetDistance reads the
+                // game's): Liberty Prime took MQ11PrimeGuardSelfWhenPCisAway (the player
+                // more than 4000 away) with the player 1100 from where he was drawn
+                // (2026-12-12).
+                let game_at = self.game.ref_pose(p.id).map(|(at, _)| Vec3::from(at));
+                let fmt = |v: Option<Vec3>| v.map_or("?".to_string(), |v| format!("({:.0}, {:.0}, {:.0})", v.x, v.y, v.z));
+                let player_to = game_at.map_or("?".to_string(), |g| format!("{:.0}", g.distance(self.body.pos)));
+                crate::info!("NPC AI: {name} ({:08X}) package now {dbg}; drawn at {}, the game has it at {} ({player_to} from the player)", p.id, fmt(drawn), fmt(game_at));
                 self.pkg_logged.insert(p.id, dbg);
             }
         }
@@ -16617,6 +16674,19 @@ impl World {
         }
         for (r, flees) in fighting {
             let Some(&i) = self.ai_index.get(&r) else { continue };
+            // One fighting an enemy of the player's keeps at it when the player's shot
+            // strays into it, as allies do in the original's battles: Liberty Prime, hit once in
+            // his fight with an eyebot, turned to flee from the player (his confidence read
+            // as 0) and never fired again on the march (2026-12-12).
+            let enemy_of_player = self.combat.rivals.get(&r).map(|&(t, _)| t).and_then(|t| self.actors.as_ref().and_then(|a| a.borrow().placed.get(t).map(|p| (t, p.form_id)))).filter(|&(_, f)| f != 0x14 && self.game.would_attack_player(f));
+            if let Some((t, _)) = enemy_of_player {
+                if self.stray_told.insert(r) {
+                    let a = self.actors.as_ref().unwrap().borrow();
+                    let them = a.placed.get(t).map_or(String::new(), |p| p.name.clone());
+                    crate::info!("NPCs: {} keeps fighting {them}: the player's hit was taken as a stray shot", a.placed[i].name);
+                }
+                continue;
+            }
             let (name, distance) = {
                 let a = self.actors.as_ref().unwrap().borrow();
                 (a.placed[i].name.clone(), (a.states[i].pos - feet).truncate().length())
