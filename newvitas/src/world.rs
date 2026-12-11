@@ -5455,7 +5455,10 @@ impl World {
                     continue;
                 }
                 let Some(g) = self.game.equipped_gun(r, &self.combat.arms.guns) else { continue };
-                let model = self.combat.arms.guns.get(&g).map(|x| x.model.clone());
+                // An embedded weapon (a sentry bot's gatling, part of its body) is not drawn
+                // in a hand: only its shots are the weapon's.
+                let embedded = self.game.weapon_stats(g).is_some_and(|s| s.embedded);
+                let model = self.combat.arms.guns.get(&g).filter(|_| !embedded).map(|x| x.model.clone());
                 let mut a = actors.borrow_mut();
                 if let Some(m) = model.filter(|m| a.held.get(&i) != Some(m)) {
                     crate::info!("Weapon: {} now holds {g:08X} (the game's)", a.placed[i].name);
@@ -5658,7 +5661,18 @@ impl World {
                     }
                     crate::info!("NPCs: {} was moved here by the game, to ({:.0}, {:.0}, {:.0})", a.placed[i].name, now[0], now[1], now[2]);
                     a.placed[i].place = here;
-                    a.states[i].pos = Vec3::from(now);
+                    // Put on the land when the game's spot is under it: Fawkes, moved by
+                    // FollowersHireFawkes to his marker outside Raven Rock, stood 250 units
+                    // under the hillside and stayed in the ground until he walked (device
+                    // log 2026-12-11).
+                    let mut pos = Vec3::from(now);
+                    if matches!(here, Place::Exterior(_)) {
+                        if let Some(land) = self.scene.height_at(pos.x, pos.y).filter(|z| *z > pos.z + 8.0) {
+                            crate::info!("NPCs: {} was under the land by {:.0}: put on it", a.placed[i].name, land - pos.z);
+                            pos.z = land;
+                        }
+                    }
+                    a.states[i].pos = pos;
                     a.hidden.remove(&i);
                     self.actors_here = None;
                     let r = a.placed[i].form_id;
@@ -6677,7 +6691,9 @@ impl World {
                 }
             }
         }
-        self.free_wheel_art();
+        // The wheel stays up: its pictures are kept (freeing them here had every frame read
+        // some twenty pictures from the card again, half a second a frame: the wheel ran at
+        // 2 FPS, device log 2026-12-11).
         self.wheel = Some(w);
         0
     }
@@ -15480,6 +15496,26 @@ impl World {
 
     /// Read attack data from the weapon manifests already cooked for this installation.
     /// The old arms table still supplies firearms and embedded robot weapons it knows.
+    /// A cooked weapon to stand in for weapon `id` (not cooked): one with the same
+    /// projectile and animation type, else the same animation type, else the same
+    /// projectile; its def as cooked (its own damage still to be set).
+    fn donor_weapon(id: u32) -> Option<nvv_game::weapon::WeaponDef> {
+        static LIST: std::sync::OnceLock<Vec<u32>> = std::sync::OnceLock::new();
+        let cd = crate::gamecombat::data()?;
+        let want = cd.forms.weapons.get(&fnv_sim::FormId(id))?;
+        let list = LIST.get_or_init(|| nvv_game::weapon::WeaponDef::list(Path::new(config::cooked_dir())).into_iter().map(|(w, _)| w).collect());
+        let score = |w: &u32| -> u32 {
+            let Some(s) = cd.forms.weapons.get(&fnv_sim::FormId(*w)) else { return 0 };
+            let proj = want.projectile.is_some() && s.projectile == want.projectile;
+            let anim = want.anim_type.is_some() && s.anim_type == want.anim_type;
+            u32::from(proj) * 2 + u32::from(anim) * 3
+        };
+        let best = list.iter().filter(|w| **w != id).map(|w| (score(w), *w)).filter(|(k, _)| *k > 0).max_by_key(|(k, w)| (*k, std::cmp::Reverse(*w)))?;
+        let d = nvv_game::weapon::WeaponDef::load_id(Path::new(config::cooked_dir()), best.1).filter(|d| d.model.is_some())?;
+        crate::info!("NPC fight: weapon {id:08X} ({}) is not cooked; it fires as {:08X} ({}){}", want.name.clone().unwrap_or_default(), best.1, d.name, if want.embedded { ", embedded: no model in hand" } else { "" });
+        Some(d)
+    }
+
     fn register_npc_weapon(&mut self, id: u32) -> bool {
         use nvv_game::arms::{Attack, NpcGun, TimedAttack};
         if let Some(g) = self.combat.arms.guns.get_mut(&id) {
@@ -15492,7 +15528,23 @@ impl World {
             return true;
         }
         let (Some(cd), Some(stats)) = (crate::gamecombat::data(), self.game.weapon_stats(id)) else { return false };
-        let Some(def) = self.npc_weapons.entry(id).or_insert_with(|| nvv_game::weapon::WeaponDef::load_id(Path::new(config::cooked_dir()), id)).as_ref() else { return false };
+        let own = self.npc_weapons.entry(id).or_insert_with(|| nvv_game::weapon::WeaponDef::load_id(Path::new(config::cooked_dir()), id)).clone().filter(|d| d.model.is_some());
+        // A weapon not cooked (only those the player can carry are) is drawn, heard and
+        // timed as a cooked one of its kind, with its own damage: Fawkes' gatling laser
+        // (FollowersFawkesGatlingLaser) and the sentry bots' built-in guns (no model of
+        // their own) were not cooked, so Fawkes swung his fists and the bots pecked for 1.8
+        // (device log 2026-12-11).
+        let def = match own {
+            Some(d) => d,
+            None => {
+                let Some(mut d) = Self::donor_weapon(id) else { return false };
+                d.damage = stats.base_damage as f32;
+                d.id = id;
+                self.npc_weapons.insert(id, Some(d.clone()));
+                d
+            }
+        };
+        let def = &def;
         let Some(model) = def.model.clone() else { return false };
         let attack = if let Some(reach) = def.melee {
             Some(Attack::Melee { reach: (reach * cd.rules.combat_distance + 24.0).max(55.0) })
@@ -16581,7 +16633,11 @@ impl World {
             if let Some(a) = &self.actors {
                 let mut a = a.borrow_mut();
                 if let Some(weapon) = gun.and_then(|id| self.combat.arms.guns.get(&id)) {
-                    if a.held.get(&i) != Some(&weapon.model) {
+                    // An embedded weapon (part of the creature's body) fires without a model
+                    // in its hand.
+                    if gun.and_then(|id| self.game.weapon_stats(id)).is_some_and(|s| s.embedded) {
+                        a.held.remove(&i);
+                    } else if a.held.get(&i) != Some(&weapon.model) {
                         a.held.insert(i, weapon.model.clone());
                     }
                 } else {
