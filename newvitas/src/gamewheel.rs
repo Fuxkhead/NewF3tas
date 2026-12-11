@@ -94,6 +94,22 @@ impl GameLayer {
             .collect()
     }
 
+    /// The player's cell and feet as the game has them (before a fast travel).
+    pub fn player_place(&self) -> Option<(Option<u32>, [f32; 3])> {
+        let GameLayer::Running(g, ..) = self else { return None };
+        let p = g.world.peek(FormId::PLAYER_REF)?;
+        Some((p.cell.map(|c| c.0), p.pos))
+    }
+
+    /// The teammates (not told to wait) and the actors following the player from near
+    /// `from` are put beside the player, as through a load door [NVForever followers.md:
+    /// `Game::bring_teammates`]; their names.
+    pub fn bring_teammates(&mut self, from: Option<(Option<u32>, [f32; 3])>) -> Vec<String> {
+        let GameLayer::Running(g, ..) = self else { return Vec::new() };
+        let brought = g.bring_teammates(from.map(|(c, p)| (c.map(FormId), p)));
+        brought.into_iter().map(|r| g.data.name(r)).collect()
+    }
+
     /// The words of the line the wheel's companion is saying, if any.
     pub fn wheel_line(&self) -> Option<String> {
         let GameLayer::Running(g, ..) = self else { return None };

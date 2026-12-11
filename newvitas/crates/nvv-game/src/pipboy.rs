@@ -86,7 +86,26 @@ impl WorldMap {
         let v = 0.5 + F * (((self.nw.1 + 1) as f32 - p.y / 4096.0) / cy - 0.5);
         (u, v)
     }
+
+    /// The map position (its projection, z 0) at picture point (`u`, `v`): [`WorldMap::uv`]
+    /// turned round.
+    pub fn at(&self, u: f32, v: f32) -> Vec3 {
+        const F: f32 = 51.0 / 64.0;
+        let cx = (self.se.0 - self.nw.0 + 1) as f32;
+        let cy = (self.nw.1 - self.se.1 + 1) as f32;
+        let x = (((u - 0.5) / F + 0.5) * cx + self.nw.0 as f32) * 4096.0;
+        let y = ((self.nw.1 + 1) as f32 - ((v - 0.5) / F + 0.5) * cy) * 4096.0;
+        Vec3::new(x, y, 0.0)
+    }
 }
+
+/// The world map's cursor at full tilt crosses this much of the page's width a second
+/// [design: the original's map cursor; tuned to the Vita's stick].
+const CURSOR_RATE: f32 = 0.6;
+/// The right stick held up zooms in this fast (e-fold a second) [design].
+const ZOOM_RATE: f32 = 1.8;
+/// A marker within this many canvas points of the cursor is the one picked.
+const HOVER: f32 = 30.0;
 
 /// The map pages' picture area on the canvas (x, y, width, height).
 pub const MAP_RECT: (f32, f32, f32, f32) = (60.0, 115.0, 835.0, 510.0);
@@ -179,6 +198,8 @@ pub struct Art {
     pub path: Option<usize>,
     pub path_interior: Option<usize>,
     pub door: Option<usize>,
+    /// The player's own map marker: the HUD compass's (`ui/hud/compass_player.dds`).
+    pub custom: Option<usize>,
 }
 
 impl Art {
@@ -205,7 +226,11 @@ impl Art {
             let gl = &r.gl;
             r.textures.load_dds_smooth(gl, "hud_compass_quest.dds", &b)
         });
-        Art { background, scanlines, body, face, map_icon, map_icon_inv, cursor, node, quest, path, path_interior, door }
+        let custom = std::fs::read(dir.join("ui").join("hud").join("compass_player.dds")).ok().and_then(|b| {
+            let gl = &r.gl;
+            r.textures.load_dds_smooth(gl, "hud_compass_player.dds", &b)
+        });
+        Art { background, scanlines, body, face, map_icon, map_icon_inv, cursor, node, quest, path, path_interior, door, custom }
     }
 }
 
@@ -376,6 +401,8 @@ pub enum Action {
     Close,
     /// Fast travel to marker `i` (index into [`PipBoy::markers`]).
     Travel(usize),
+    /// The player's own map marker placed at this map position, or taken away (None).
+    CustomMarker(Option<Vec3>),
     /// Tune to the radio list's entry (index into `radio`), or switch off (None).
     Tune(Option<usize>),
     /// Use a Stimpak (Aid).
@@ -544,6 +571,17 @@ pub struct PipBoy {
     local_view: Option<MapView>,
     world_view: Option<MapView>,
     drawn_view: [Option<MapView>; 2],
+    /// The world map's cursor (picture u, v), steered by the left stick as the original's
+    /// (none yet: on the player's arrow); the marker row under it; the player's arrow as
+    /// drawn last.
+    map_cursor: Option<(f32, f32)>,
+    map_hover: Option<usize>,
+    player_uv: Option<(f32, f32)>,
+    /// The player's own marker: the map it is on (its root worldspace) and the spot (the
+    /// map's projection) [the original's: CROSS on an empty spot of the world map].
+    pub custom_marker: Option<(u32, Vec3)>,
+    /// "Fast travel to …?" asked: the marker and whether Yes is picked.
+    travel_ask: Option<(usize, bool)>,
     pub art: Art,
     /// Touch zones of the last drawn page (canvas rectangles).
     hits: Vec<([f32; 4], Hit)>,
@@ -567,7 +605,7 @@ impl PipBoy {
         }
         markers.sort_by(|a, b| a.name.cmp(&b.name));
         let found = vec![false; markers.len()];
-        PipBoy { open: false, tab: Tab::Stats, sub: [0, 0, 1], markers, family: MOJAVE, found, sel: 0, radio: Vec::new(), weapons: Vec::new(), quests: Vec::new(), inv: Vec::new(), perks: Vec::new(), notes: Vec::new(), general: GeneralPage::default(), general_reputations: true, card: None, active_quest: None, repair: None, msg: String::new(), limb: None, mods: None, moddable: false, status_page: StatusPage::default(), stat: None, wave: 0.0, map: None, quest_map: Vec::new(), quest_ways: Vec::new(), local_map: None, local_doors: Vec::new(), local_quest: Vec::new(), local_player: Vec3::ZERO, local_view: None, world_view: None, drawn_view: [None; 2], art: Art::default(), hits: Vec::new() }
+        PipBoy { open: false, tab: Tab::Stats, sub: [0, 0, 1], markers, family: MOJAVE, found, sel: 0, radio: Vec::new(), weapons: Vec::new(), quests: Vec::new(), inv: Vec::new(), perks: Vec::new(), notes: Vec::new(), general: GeneralPage::default(), general_reputations: true, card: None, active_quest: None, repair: None, msg: String::new(), limb: None, mods: None, moddable: false, status_page: StatusPage::default(), stat: None, wave: 0.0, map: None, quest_map: Vec::new(), quest_ways: Vec::new(), local_map: None, local_doors: Vec::new(), local_quest: Vec::new(), local_player: Vec3::ZERO, local_view: None, world_view: None, drawn_view: [None; 2], map_cursor: None, map_hover: None, player_uv: None, custom_marker: None, travel_ask: None, art: Art::default(), hits: Vec::new() }
     }
 
     /// Marks the markers within [`DISCOVER`] of `pos` (horizontally) found; returns the
@@ -691,6 +729,117 @@ impl PipBoy {
                 self.world_view = v;
             }
         }
+    }
+
+    /// Where picture point (`u`, `v`) is on the canvas with the world map's view now.
+    fn world_canvas(&self, u: f32, v: f32) -> Option<(f32, f32)> {
+        let view = self.world_view.or(self.drawn_view[0])?;
+        let (x, y, w, h) = MAP_RECT;
+        let (u0, v0, su, sv) = view.window();
+        Some((x + (u - u0) / su * w, y + (v - v0) / sv * h))
+    }
+
+    /// The world map's sticks, each frame while it shows, as the original's map menu: the
+    /// left stick steers the cursor (the map scrolls along when it nears an edge), the
+    /// right stick up and down zoom in and out about the cursor; the marker nearest the
+    /// cursor (within [`HOVER`]) is picked. `lx`, `ly`: right and down; `ry`: down.
+    pub fn map_stick(&mut self, lx: f32, ly: f32, ry: f32, dt: f32) {
+        if self.on_map() != Some(false) || self.travel_ask.is_some() {
+            return;
+        }
+        let (Some(m), Some(mut view), Some(mut cur)) = (self.map, self.world_view.or(self.drawn_view[0]), self.map_cursor.or(self.player_uv)) else { return };
+        let (x, y, w, h) = MAP_RECT;
+        if ry != 0.0 {
+            let (u0, v0, su, sv) = view.window();
+            let at = (x + (cur.0 - u0) / su * w, y + (cur.1 - v0) / sv * h);
+            view = view.pinched((-ry * ZOOM_RATE * dt).exp(), at);
+        }
+        if lx != 0.0 || ly != 0.0 {
+            // The same canvas speed both ways (the page's points, not the picture's).
+            let su = view.span;
+            cur.0 = (cur.0 + lx * su * CURSOR_RATE * dt).clamp(0.0, 1.0);
+            cur.1 = (cur.1 + ly * su * CURSOR_RATE * dt).clamp(0.0, 1.0);
+        }
+        // The map follows the cursor near its edges; the cursor stays on the page.
+        let (u0, v0, su, sv) = view.window();
+        let (mu, mv) = (su * 0.08, sv * 0.08);
+        let mut c = (view.cu, view.cv);
+        if cur.0 < u0 + mu {
+            c.0 -= u0 + mu - cur.0;
+        } else if cur.0 > u0 + su - mu {
+            c.0 += cur.0 - (u0 + su - mu);
+        }
+        if cur.1 < v0 + mv {
+            c.1 -= v0 + mv - cur.1;
+        } else if cur.1 > v0 + sv - mv {
+            c.1 += cur.1 - (v0 + sv - mv);
+        }
+        view = MapView { cu: c.0, cv: c.1, span: view.span }.clamped();
+        let (u0, v0, su, sv) = view.window();
+        cur = (cur.0.clamp(u0, u0 + su), cur.1.clamp(v0, v0 + sv));
+        self.world_view = Some(view);
+        self.drawn_view[0] = Some(view);
+        self.map_cursor = Some(cur);
+        let to = |u: f32, v: f32| (x + (u - u0) / su * w, y + (v - v0) / sv * h);
+        let at = to(cur.0, cur.1);
+        let list = self.list();
+        self.map_hover = list
+            .iter()
+            .enumerate()
+            .map(|(r, &i)| {
+                let (u, v) = m.uv(self.markers[i].map);
+                let p = to(u, v);
+                (r, (p.0 - at.0).hypot(p.1 - at.1))
+            })
+            .filter(|(_, d)| *d < HOVER)
+            .min_by(|a, b| a.1.total_cmp(&b.1))
+            .map(|(r, _)| r);
+        if let Some(r) = self.map_hover {
+            self.sel = r;
+        }
+    }
+
+    /// The world map's row `r` picked from the list (UP/DOWN, a touch): the cursor goes
+    /// onto its marker, the map follows when it is off the page.
+    fn map_pick_row(&mut self, r: usize) {
+        self.sel = r;
+        self.map_hover = Some(r);
+        let Some(&i) = self.list().get(r) else { return };
+        let Some(m) = self.map else { return };
+        let (u, v) = m.uv(self.markers[i].map);
+        self.map_cursor = Some((u, v));
+        if let Some(view) = self.world_view.or(self.drawn_view[0]) {
+            let (u0, v0, su, sv) = view.window();
+            if !(u0..=u0 + su).contains(&u) || !(v0..=v0 + sv).contains(&v) {
+                let moved = MapView { cu: u, cv: v, span: view.span }.clamped();
+                self.world_view = Some(moved);
+                self.drawn_view[0] = Some(moved);
+            }
+        }
+    }
+
+    /// CROSS on the world map [the original's]: on a marker, "Fast travel to …?"; on an
+    /// empty spot, the player's own marker goes there (on it again, it is taken away).
+    fn map_accept(&mut self) -> Action {
+        let list = self.list();
+        if let Some(&i) = self.map_hover.and_then(|r| list.get(r)) {
+            self.travel_ask = Some((i, true));
+            return Action::None;
+        }
+        let (Some(m), Some(cur)) = (self.map, self.map_cursor.or(self.player_uv)) else { return Action::None };
+        if let Some((f, p)) = self.custom_marker.filter(|(f, _)| *f == self.family) {
+            let (u, v) = m.uv(p);
+            if let (Some(a), Some(b)) = (self.world_canvas(u, v), self.world_canvas(cur.0, cur.1)) {
+                if (a.0 - b.0).hypot(a.1 - b.1) < HOVER {
+                    let _ = f;
+                    self.custom_marker = None;
+                    return Action::CustomMarker(None);
+                }
+            }
+        }
+        let spot = m.at(cur.0, cur.1);
+        self.custom_marker = Some((self.family, spot));
+        Action::CustomMarker(Some(spot))
     }
 
     /// The sub-tab shown.
@@ -933,8 +1082,42 @@ impl PipBoy {
             r.sel = r.sel.min(n - 1);
             return if b.accept && !r.parts.is_empty() { Action::RepairWith(r.sel) } else { Action::None };
         }
+        // The world map [the original's map menu]: while "Fast travel to …?" is asked,
+        // UP/DOWN/LEFT/RIGHT pick Yes or No, CROSS answers, CIRCLE says No; else CROSS on
+        // the picked marker asks, on an empty spot places the player's own marker.
+        if self.page() == (Tab::Data, 1) {
+            if let Some((i, yes)) = self.travel_ask {
+                if b.close {
+                    self.travel_ask = None;
+                    return Action::None;
+                }
+                let yes = if b.up || b.down || b.sub_left || b.sub_right { !yes } else { yes };
+                self.travel_ask = Some((i, yes));
+                if b.accept {
+                    self.travel_ask = None;
+                    if yes {
+                        self.open = false;
+                        return Action::Travel(i);
+                    }
+                }
+                return Action::None;
+            }
+            if b.accept {
+                return self.map_accept();
+            }
+            if b.up || b.down {
+                let n = self.list().len();
+                if n > 0 {
+                    let r = self.map_hover.unwrap_or(self.sel).min(n - 1);
+                    let r = if b.up { (r + n - 1) % n } else { (r + 1) % n };
+                    self.map_pick_row(r);
+                }
+                return Action::None;
+            }
+        }
         if b.tab_left || b.tab_right || b.sub_left || b.sub_right {
             self.msg.clear();
+            self.travel_ask = None;
         }
         if b.square && self.page() == (Tab::Stats, 0) && self.sel == 0 {
             return self.hint_item(1);
@@ -1026,6 +1209,19 @@ impl PipBoy {
                 Action::None
             }
             Some(Hit::Hint(k)) => self.hint_item(k),
+            // A marker on the world map: the cursor goes onto it; touched again, "Fast
+            // travel to …?".
+            Some(Hit::Row(i)) if self.page() == (Tab::Data, 1) => {
+                if self.travel_ask.is_some() {
+                    return Action::None;
+                }
+                if self.map_hover == Some(i) {
+                    self.map_accept()
+                } else {
+                    self.map_pick_row(i);
+                    Action::None
+                }
+            }
             Some(Hit::Row(i)) => {
                 if self.sel == i {
                     self.accept()
@@ -1744,7 +1940,12 @@ impl PipBoy {
         let to = |u: f32, v: f32| (x + (u - u0) / su * w, y + (v - v0) / sv * h);
         let inside = |p: (f32, f32)| p.0 >= x && p.0 <= x + w && p.1 >= y && p.1 <= y + h;
         let list = self.list();
-        let picked = if local { None } else { list.get(self.sel.min(list.len().saturating_sub(1))).copied() };
+        if !local {
+            self.player_uv = Some((pu, pv));
+        }
+        // The marker under the cursor [the original's map menu]; none when the cursor is on
+        // an empty spot.
+        let picked = if local { None } else { self.map_hover.and_then(|r| list.get(r)).copied() };
         let icon = 24.0 * K;
         let dim = [AMBER[0], AMBER[1], AMBER[2], 220.0 / 255.0];
         for (row, &i) in list.iter().enumerate() {
@@ -1808,6 +2009,18 @@ impl PipBoy {
                 }
             }
         }
+        // The player's own marker: the compass's mark, its tip on the spot.
+        if let Some((_, p)) = self.custom_marker.filter(|(f, _)| *f == self.family && !local) {
+            let (u, v) = m.uv(p);
+            let q = to(u, v);
+            if inside(q) {
+                let (qw, qh) = (40.0 * K * 0.8, 50.0 * K * 0.8);
+                match self.art.custom {
+                    Some(t) => ui.image(t, q.0 - qw * 0.5, q.1 - qh, qw, qh, [0.0, 0.0, 1.0, 1.0], AMBER),
+                    None => ui.rect(q.0 - 6.0, q.1 - 12.0, 12.0, 12.0, AMBER),
+                }
+            }
+        }
         // The player's arrow: the part of `glow_cursor.dds` the menu's zoom shows (1.4 times
         // its texels from its top left in a 40 × 51.2 box), turned to the heading plus the
         // picture's own lean (its point 24 degrees left of up).
@@ -1826,7 +2039,15 @@ impl PipBoy {
                 let p = to(u, v);
                 (p.0, p.1, Some(self.markers[i].name.clone()))
             }
-            None => (x + w * 0.5, y + h * 0.5, None),
+            // No marker under it: the box is the cursor (on the player's arrow until the
+            // stick moves it).
+            None => match self.map_cursor.or(Some((pu, pv))).filter(|_| !local) {
+                Some((cu, cv)) => {
+                    let p = to(cu, cv);
+                    (p.0, p.1, None)
+                }
+                None => (x + w * 0.5, y + h * 0.5, None),
+            },
         };
         if let Some(i) = picked.filter(|_| inside((bx, by))) {
             let big = icon * 1.75;
@@ -1852,6 +2073,25 @@ impl PipBoy {
             }
             if let Some(name) = name {
                 ui.text(3, bx.clamp(x + 100.0, x + w - 100.0), (bt + 4.0).min(y + h - 30.0), HEAD, AMBER, Align::Center, &name);
+            }
+        }
+        // "Fast travel to …?" with Yes and No [the original's message box].
+        if let Some((i, yes)) = self.travel_ask.filter(|_| !local) {
+            let (pw, ph) = (560.0, 170.0);
+            let (px0, py0) = (x + (w - pw) * 0.5, y + (h - ph) * 0.5);
+            ui.rect(px0, py0, pw, ph, [0.0, 0.0, 0.0, 0.88]);
+            for (rx, ry, rw, rh) in [(px0, py0, pw, 2.0), (px0, py0 + ph - 2.0, pw, 2.0), (px0, py0, 2.0, ph), (px0 + pw - 2.0, py0, 2.0, ph)] {
+                ui.rect(rx, ry, rw, rh, AMBER);
+            }
+            let name = self.markers.get(i).map_or(String::new(), |m| m.name.clone());
+            ui.text(3, x + w * 0.5, py0 + 22.0, HEAD, AMBER, Align::Center, &format!("Fast travel to {name}?"));
+            for (k, word) in ["YES", "NO"].iter().enumerate() {
+                let cx = x + w * 0.5 + if k == 0 { -90.0 } else { 90.0 };
+                let on = (k == 0) == yes;
+                if on {
+                    ui.rect(cx - 60.0, py0 + 98.0, 120.0, 46.0, AMBER);
+                }
+                ui.text(3, cx, py0 + 104.0, HEAD, if on { [0.0, 0.0, 0.0, 1.0] } else { AMBER }, Align::Center, word);
             }
         }
     }
@@ -2289,6 +2529,7 @@ mod tests {
         assert_eq!(p.tab, Tab::Data, "wraps to the last tab");
         assert_eq!(p.page(), (Tab::Data, 1), "World Map first");
         p.input(Buttons { down: true, ..Default::default() });
+        assert_eq!(p.input(Buttons { accept: true, ..Default::default() }), Action::None, "asks first");
         let a = p.input(Buttons { accept: true, ..Default::default() });
         let cemetery = p.markers.iter().position(|m| m.name == "Goodsprings Cemetery").unwrap();
         assert_eq!(a, Action::Travel(cemetery));

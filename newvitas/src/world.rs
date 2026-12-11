@@ -677,6 +677,9 @@ pub struct World {
     /// The game's loading screens, and a fast travel's loading under way (since when).
     loading_art: LoadingArt,
     travel_loading: Option<std::time::Instant>,
+    /// A fast travel's start (the game's player cell and feet before it): once the trip
+    /// has landed, the teammates are brought along from there.
+    travel_mates: Option<Option<(Option<u32>, [f32; 3])>>,
     loading_was: bool,
     /// Down the sights: 0 at the hip, 1 aiming (held L, eased).
     aim: f32,
@@ -1941,6 +1944,7 @@ pub fn load() -> Option<World> {
         ground_marks: [None, None],
         loading_art: LoadingArt::default(),
         travel_loading: None,
+        travel_mates: None,
         loading_was: false,
         aim: 0.0,
         cine: false,
@@ -2465,6 +2469,10 @@ impl World {
         let pressed = self.act_menu_frame(pressed, touch);
         let pressed = self.pipboy_button(pressed, pad.buttons & SCE_CTRL_CIRCLE != 0, dt);
         let pressed = self.pipboy_input(pressed);
+        // The world map's cursor and zoom: the left stick, the right stick up and down.
+        if self.pipboy.open {
+            self.pipboy.map_stick(stick(pad.lx), stick(pad.ly), stick(pad.ry), dt);
+        }
         let real_dt = dt;
         let pressed = self.wait_frame(pressed, touch, real_dt);
         let pressed = self.lockpick_frame(pad, pressed, real_dt);
@@ -2643,6 +2651,17 @@ impl World {
         let (line, moved) = self.game.sync_player(interior, self.world, self.body.pos, self.yaw);
         if let Some(l) = line {
             crate::info!("{l}");
+        }
+        // A fast travel landed: the teammates come along, as through a load door. Fawkes,
+        // hired outside Raven Rock, stayed there when the player fast travelled away, and
+        // was not following (device log 2026-12-11).
+        if self.travel_loading.is_none() && self.body.on_ground {
+            if let Some(from) = self.travel_mates.take() {
+                let brought = self.game.bring_teammates(from);
+                if !brought.is_empty() {
+                    crate::info!("Fast travel: {} come along", brought.join(", "));
+                }
+            }
         }
         if let Some(m) = moved {
             self.opening_wait = None;
@@ -8456,6 +8475,17 @@ impl World {
         }
         for p in &self.quest_marks {
             out.push(CompassMark { bearing: bearing(Vec3::from(*p)), kind: MarkKind::Quest });
+        }
+        // The player's own map marker, on the compass while on its map (outdoors), from
+        // where the player stands on that map.
+        if let Some((family, spot)) = self.pipboy.custom_marker {
+            if self.inside.is_none() && family == self.family() {
+                let me = self.mojave_pos();
+                let d = spot - me;
+                if d.truncate().length() > 1.0 {
+                    out.push(CompassMark { bearing: d.x.atan2(d.y).to_degrees().rem_euclid(360.0), kind: MarkKind::Player });
+                }
+            }
         }
         out
     }
@@ -16169,6 +16199,13 @@ impl World {
         }
         match a {
             Action::Travel(i) => self.fast_travel(i),
+            Action::CustomMarker(spot) => {
+                match spot {
+                    Some(p) => crate::info!("Pip-Boy map: own marker placed at ({:.0}, {:.0})", p.x, p.y),
+                    None => crate::info!("Pip-Boy map: own marker taken away"),
+                }
+                self.sound.player(if spot.is_some() { "menu_ok" } else { "menu_cancel" }, 1, 0.6);
+            }
             Action::Repair(id) => {
                 self.pipboy.msg = match self.game.repair_view(id) {
                     None => "That cannot be repaired".into(),
@@ -16759,6 +16796,7 @@ impl World {
             return;
         }
         let from = self.mojave_pos();
+        self.travel_mates = Some(self.game.player_place());
         if let Some((_, mut w, ..)) = self.inside.take() {
             w.clear(&mut self.renderer);
         }
