@@ -86,6 +86,28 @@ impl GameLayer {
         }
     }
 
+    /// Why a use's target counts as gone, for the log: whether the game has the reference,
+    /// deleted, enabled (and its enable parent), dead, and its base.
+    pub fn use_target_debug(&self, r: u32) -> String {
+        let GameLayer::Running(g, ..) = self else { return "the game is not running".into() };
+        let id = FormId(r);
+        let s = g.world.peek(id);
+        format!(
+            "in the game's world {}, deleted {}, enabled {:?}, present {}, dead {}, base {}",
+            s.is_some(),
+            s.is_some_and(|s| s.deleted()),
+            g.world.is_enabled(id),
+            g.present(id),
+            g.is_dead(id),
+            s.map_or("?".to_string(), |s| format!("{:08X}", s.base.0))
+        )
+    }
+
+    /// Base damage of `weapon` by the game's rules (a use's shot at an object).
+    pub fn weapon_base_damage(&self, weapon: u32) -> f32 {
+        self.weapon_stats(weapon).map_or(0.0, |s| s.base_damage as f32)
+    }
+
     /// `actor`'s use cannot go on (its target is dead or gone): the game ends it.
     pub fn end_weapon_use(&mut self, actor: u32) {
         if let GameLayer::Running(g, ..) = self {

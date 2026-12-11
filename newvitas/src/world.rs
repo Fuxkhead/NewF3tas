@@ -13243,7 +13243,7 @@ impl World {
                 *f = UseFire { seq: u.seq, wait: FIRST_SHOT, since: f32::MAX, shots: 0, shown: false };
             }
             if u.target_gone {
-                crate::info!("UseWeapon: {} stops, {:08X} is dead or gone", self.game.ref_name(u.actor), u.target);
+                crate::info!("UseWeapon: {} stops, {:08X} is dead or gone ({})", self.game.ref_name(u.actor), u.target, self.game.use_target_debug(u.target));
                 self.game.end_weapon_use(u.actor);
                 continue;
             }
@@ -13323,8 +13323,23 @@ impl World {
                     if let Some(r) = done {
                         said = format!(", hit for {:.1}, health {:.0}{}", r.dealt, r.health, if r.died { ", killed" } else { "" });
                     }
-                } else if self.game.hit_object_by(u.target, gun_id.or(u.weapon), u.actor) {
-                    said = ", its target's script ran".into();
+                } else {
+                    // An object with destruction data takes the shot's damage, and a beam
+                    // that does its damage by an explosion sets it off there: Liberty
+                    // Prime's laser at the Enclave vertibirds (MQ11PartyBus01-04), whose
+                    // destruction moves MQ11LD on (MQ11PartyBusSCRIPT); before, his uses
+                    // only ran the vertibird's OnHit, so it never came down and he waited
+                    // for good (2026-12-12).
+                    let w = u.weapon.or(gun_id);
+                    let amount = w.map_or(0.0, |w| self.game.weapon_base_damage(w));
+                    if let Some(d) = (amount > 0.0).then(|| self.game.hit_destructible(u.target, amount, Some(u.actor), w, false)).flatten() {
+                        said = format!(", {amount:.0} damage, stage {} -> {}{}", d.before, d.after, if d.destroyed { ", destroyed" } else { "" });
+                    } else if self.game.hit_object_by(u.target, gun_id.or(u.weapon), u.actor) {
+                        said = ", its target's script ran".into();
+                    }
+                    if let (Some(x), Some(t)) = (w.and_then(|w| self.game.beam_explosion(w)), target_at) {
+                        self.script_blasts.push((x, t + Vec3::Z * 60.0, u.actor));
+                    }
                 }
             }
             if let (Some(t), true) = (target_at, drawn.is_some()) {
