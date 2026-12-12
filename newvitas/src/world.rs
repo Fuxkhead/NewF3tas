@@ -55,6 +55,9 @@ const SCE_CTRL_START: u32 = 0x0000_0008;
 const PITCH_LIMIT: f32 = 89.0 * std::f32::consts::PI / 180.0;
 /// A door can be opened within this many units of the camera.
 const DOOR_REACH: f32 = 260.0;
+/// Doors this near are tried by their box too ([`ray_box`]): a gate's box reaches far from
+/// its reference.
+const DOOR_WIDE_NEAR: f32 = 1500.0;
 /// Camera height over the arrival point of a door.
 const EYE_HEIGHT: f32 = 110.0;
 /// Interiors whose cooked file is larger than this make room by freeing the exterior first.
@@ -17986,7 +17989,7 @@ impl World {
             .filter(|(i, d)| {
                 let alt = self.door_pick.get(*i).copied().unwrap_or(Vec3::from(d.pos));
                 d.at == here
-                    && (Vec3::from(d.pos).distance(eye) < DOOR_REACH + 200.0 || alt.distance(eye) < DOOR_REACH + 200.0)
+                    && (Vec3::from(d.pos).distance(eye) < DOOR_REACH + 200.0 || alt.distance(eye) < DOOR_REACH + 200.0 || Vec3::from(d.pos).distance(eye) < DOOR_WIDE_NEAR)
                     && !self.game.ref_destroyed(d.form_id)
                     && self.game.ref_enabled(d.form_id)
             })
@@ -17996,7 +17999,10 @@ impl World {
                 let alt = self.door_pick.get(i).copied().filter(|a| a.distance(p) > 1.0);
                 let at_ref = pick_capsule(eye, view, p, p + Vec3::Z * 180.0, 55.0, PICK_REACH);
                 let at_model = alt.and_then(|a| pick_capsule(eye, view, a, a + Vec3::Z * 180.0, 70.0, PICK_REACH));
-                at_ref.into_iter().chain(at_model).min_by(|a, b| a.total_cmp(b)).map(|t| (i, t))
+                // Anywhere on the door's own box (its base's OBND, placed): a gate as wide as
+                // a street, its reference at one end (Freeside's North Gate).
+                let at_box = self.game.ref_box(d.form_id).and_then(|(pos, rz, s, lo, hi)| ray_box(eye, view, pos, rz, s, lo, hi, DOOR_BOX_REACH));
+                at_ref.into_iter().chain(at_model).chain(at_box).min_by(|a, b| a.total_cmp(b)).map(|t| (i, t))
             })
             .min_by(|a, b| a.1.total_cmp(&b.1))
             .map(|(i, _)| i);
@@ -19100,7 +19106,44 @@ struct Held {
     heavy: bool,
 }
 
-use nvv_game::pick::{capsule as pick_capsule, PICK_REACH};
+use nvv_game::pick::{capsule as pick_capsule, PICK_RADIUS, PICK_REACH};
+
+/// How far the view reaches a door's box ([`ray_box`]): a little past the pick's 150, as the
+/// player's body stops short of a gate's collision (Freeside's North Gate, picked at its
+/// reference's corner 200 units aside, was never in reach, 2026-12-12).
+const DOOR_BOX_REACH: f32 = 220.0;
+
+/// How far along the view (from `eye`, `view` a unit vector) it first meets a reference's
+/// OBND box (`lo`-`hi` in the model's space, placed at `pos`, turned `rot_z` (the original's
+/// sense: forward is (sin, cos)), scaled `scale`), padded by the pick's sphere; within `reach`.
+#[allow(clippy::too_many_arguments)]
+fn ray_box(eye: Vec3, view: Vec3, pos: [f32; 3], rot_z: f32, scale: f32, lo: [f32; 3], hi: [f32; 3], reach: f32) -> Option<f32> {
+    if scale <= 0.0 {
+        return None;
+    }
+    let (sn, cs) = rot_z.sin_cos();
+    let to_local = |v: Vec3| Vec3::new(v.x * cs - v.y * sn, v.x * sn + v.y * cs, v.z);
+    let o = to_local(eye - Vec3::from(pos)) / scale;
+    let d = to_local(view);
+    let pad = PICK_RADIUS / scale;
+    let (mut t0, mut t1) = (0.0f32, reach / scale);
+    for k in 0..3 {
+        let (a, b) = (lo[k].min(hi[k]) - pad, lo[k].max(hi[k]) + pad);
+        if d[k].abs() < 1e-6 {
+            if o[k] < a || o[k] > b {
+                return None;
+            }
+            continue;
+        }
+        let (ta, tb) = ((a - o[k]) / d[k], (b - o[k]) / d[k]);
+        t0 = t0.max(ta.min(tb));
+        t1 = t1.min(ta.max(tb));
+        if t0 > t1 {
+            return None;
+        }
+    }
+    Some(t0 * scale)
+}
 
 /// How far an NPC can be talked to while a script holds the player still (`World::picked_npc`).
 const LOCKED_TALK_REACH: f32 = 450.0;

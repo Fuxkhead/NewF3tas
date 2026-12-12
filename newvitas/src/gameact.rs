@@ -39,6 +39,18 @@ pub enum ActPick {
 }
 
 impl GameLayer {
+    /// Reference `r`'s base OBND box as placed: position, z rotation (radians), scale, and
+    /// the box's min and max corners in the model's space. None where the game has no
+    /// bounds for its base.
+    pub fn ref_box(&self, r: u32) -> Option<([f32; 3], f32, f32, [f32; 3], [f32; 3])> {
+        let GameLayer::Running(g, ..) = self else { return None };
+        let p = g.world.placed.get(FormId(r))?;
+        let b = g.data.object_bounds.get(&p.base)?;
+        let lo = [b[0] as f32, b[1] as f32, b[2] as f32];
+        let hi = [b[3] as f32, b[4] as f32, b[5] as f32];
+        Some((p.pos, p.rot[2], p.scale.unwrap_or(1.0), lo, hi))
+    }
+
     /// A reset `cell`'s dead that do not come back are taken away, as the original's reset
     /// removes them [documented: GECK wiki Category:NPC, the flag Quest Item, "Dead body
     /// isn't removed when the cell regenerates": the others are; NVForever's respawn.rs
