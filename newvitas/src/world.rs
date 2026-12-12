@@ -16802,10 +16802,21 @@ impl World {
         // taken up never ended: Butch and the Tunnel Snakes went on after the script
         // stopped them.
         for r in calmed {
-            let was = self.combat.arms.hostile.remove(&r).is_some() | self.combat.fleeing.remove(&r).is_some();
+            let fled = self.combat.fleeing.remove(&r).is_some();
+            let was = self.combat.arms.hostile.remove(&r).is_some() | fled;
             if was {
                 let name = self.ai_index.get(&r).and_then(|&i| self.actors.as_ref().map(|a| a.borrow().placed[i].name.clone())).unwrap_or_default();
-                crate::info!("NPCs: {name} stops fighting (the game ended the fight)");
+                // One that fled was let go by the AI (it ran by the fight's rules): it
+                // walks its packages again. Sentinel Lyons fled from the player's blast
+                // in the Purifier and, the fight over, never came to tell the player of
+                // the control room's code (MQ11SarahPurityForceGreetPlayer1; MQ11 stood
+                // at stage 50, 2026-12-12).
+                let walks = fled
+                    && match (self.gai.as_mut(), self.game.game_mut()) {
+                        (Some(gai), Some(g)) => gai.add_actor(g, r),
+                        _ => false,
+                    };
+                crate::info!("NPCs: {name} stops fighting (the game ended the fight){}", if walks { "; walks its packages again" } else { "" });
             }
         }
         for (r, flees) in fighting {
