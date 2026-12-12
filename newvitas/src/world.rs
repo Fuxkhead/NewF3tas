@@ -1243,6 +1243,9 @@ fn renderer() -> Option<Renderer> {
     match Renderer::new(gl, true) {
         Ok(mut r) => {
             r.textures.gxm_direct &= crate::gfxtest::get().gxm_direct;
+            // Decals' depth bias only where vitaGL has glPolygonOffset.
+            r.decal_offset = !unsafe { sys::vglGetProcAddress(c"glPolygonOffset".as_ptr()) }.is_null();
+            crate::info!("Renderer: decals {}", if r.decal_offset { "drawn with a depth bias (glPolygonOffset)" } else { "without a depth bias: no glPolygonOffset" });
             Some(r)
         }
         Err(e) => {
@@ -2906,7 +2909,23 @@ impl World {
         // What the game tells and New Vitas used to drop: cells reset (the dead that respawn),
         // races and sexes changed, notes given, the lines for the log, the player's idle.
         for c in self.game.take_cell_resets() {
-            crate::info!("Cell reset: {:08X} after {:.0} h away: {} actors back alive, {} containers refilled", c.cell, c.hours, c.respawned.len(), c.containers);
+            // The dead that do not come back go with the reset (`clear_dead_bodies`): their
+            // ragdolls too.
+            let cleared = self.game.clear_dead_bodies(c.cell);
+            if let Ok(mut r) = self.ragdolls.lock() {
+                for (b, _) in &cleared {
+                    r.remove(*b);
+                }
+            }
+            crate::info!(
+                "Cell reset: {:08X} after {:.0} h away: {} actors back alive, {} bodies taken away{}, {} containers refilled",
+                c.cell,
+                c.hours,
+                c.respawned.len(),
+                cleared.len(),
+                if cleared.is_empty() { String::new() } else { format!(" ({})", cleared.iter().take(6).map(|(_, n)| n.as_str()).collect::<Vec<_>>().join(", ")) },
+                c.containers
+            );
             self.respawned.extend(c.respawned);
         }
         for (actor, reset) in self.game.take_appearance_changes() {

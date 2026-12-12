@@ -39,6 +39,60 @@ pub enum ActPick {
 }
 
 impl GameLayer {
+    /// A reset `cell`'s dead that do not come back are taken away, as the original's reset
+    /// removes them [documented: GECK wiki Category:NPC, the flag Quest Item, "Dead body
+    /// isn't removed when the cell regenerates": the others are; NVForever's respawn.rs
+    /// left this out, and bodies piled up for good]. Of the actors placed in the cell and
+    /// those created there at run time (a script's spawns), each one dead and present that
+    /// does not respawn (the reset brought those back) is disabled (a created one is also
+    /// marked for deletion), unless:
+    /// - its reference is persistent (named people: their bodies stay where they fell), or
+    /// - it still carries a quest item: a body is not taken with a quest item on it until
+    ///   the player has taken the item [design, the owner's rule, 2026-12-12: so nothing
+    ///   the story needs can vanish].
+    /// The actor base's own Quest Item flag is not in NVForever's data: a persistent
+    /// reference stands for it (the quest's people are placed persistent as a rule).
+    /// Returns the references taken away with their names.
+    pub fn clear_dead_bodies(&mut self, cell: u32) -> Vec<(u32, String)> {
+        let GameLayer::Running(g, ..) = self else { return Vec::new() };
+        let cell = FormId(cell);
+        let placed = g.world.placed;
+        let mut bodies: Vec<FormId> = placed
+            .by_cell
+            .get(&cell)
+            .into_iter()
+            .flatten()
+            .copied()
+            .filter(|&r| placed.get(r).is_some_and(|p| matches!(&p.sig, b"ACHR" | b"ACRE") && p.flags & fnv_sim::refs::FLAG_PERSISTENT == 0 && !p.in_persistent_group))
+            .collect();
+        let created: Vec<FormId> = g
+            .world
+            .created()
+            .filter(|(_, s)| s.cell == Some(cell) && g.world.forms.bases.get(&s.base).is_some_and(|b| matches!(&b.sig, b"NPC_" | b"CREA")))
+            .map(|(r, _)| r)
+            .collect();
+        bodies.extend(created.iter().copied());
+        let mut out = Vec::new();
+        for r in bodies {
+            if !g.present(r) || !g.is_dead(r) || g.respawns(r) {
+                continue;
+            }
+            let quest_item = g.world.peek(r).and_then(|s| s.inventory.as_ref()).is_some_and(|inv| inv.groups().any(|(item, _, n)| n > 0 && g.world.is_quest_item(item)));
+            if quest_item {
+                continue;
+            }
+            let ctx = fnv_game::game::RunCtx { self_ref: Some(r), action_ref: None, quest: None };
+            if g.run_source("Disable", ctx).is_err() {
+                continue;
+            }
+            if created.contains(&r) {
+                let _ = g.run_source("MarkForDelete", ctx);
+            }
+            out.push((r.0, g.data.name(r).to_string()));
+        }
+        out
+    }
+
     /// The cell resets since the last call.
     pub fn take_cell_resets(&mut self) -> Vec<CellResetView> {
         let GameLayer::Running(g, ..) = self else { return Vec::new() };

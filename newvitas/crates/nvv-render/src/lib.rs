@@ -278,6 +278,10 @@ pub struct Renderer {
     current: usize,
     /// false sends every part through the cutout program (the old single shader), to compare.
     pub split_alpha: bool,
+    /// See-through parts drawn pulled toward the eye (glPolygonOffset), so a decal on a wall
+    /// (a poster, blood, cracks, paper) wins over the wall it lies on; false where the GL has
+    /// no glPolygonOffset.
+    pub decal_offset: bool,
     sky: (glow::Program, SkyUniforms),
     /// Shared compiled skinning shader programs (plain, cutout) reused by actor rigs/models.
     pub(crate) actor_programs: Option<[(glow::Program, actors::Uniforms); 2]>,
@@ -308,7 +312,7 @@ impl Renderer {
                 textures.gxm_direct = true; // full DXT mip chains through gxm_tex
                 textures.budget_bytes = 38 * 1024 * 1024;
             }
-            Ok(Renderer { gl, programs: [plain, cutout], current: 0, split_alpha: true, sky, actor_programs: None, vita, textures, stats: FrameStats::default() })
+            Ok(Renderer { gl, programs: [plain, cutout], current: 0, split_alpha: true, decal_offset: true, sky, actor_programs: None, vita, textures, stats: FrameStats::default() })
         }
     }
 
@@ -451,10 +455,24 @@ impl Renderer {
                 gl.disable(glow::BLEND);
                 gl.depth_mask(true);
             }
+            // Decals lie in the plane of the wall or floor under them and flickered with it
+            // as the camera moved (both at one depth, 2026-12-12). The original's decals are
+            // see-through (cut out or blended, NiAlphaProperty) and its renderer biases them
+            // [design: a small bias on every see-through part; the cooked parts keep no decal
+            // flag of their own].
+            // On for this part only (the other modules draw after with their own state).
+            let offset = self.decal_offset && !matches!(part.alpha, Alpha::Opaque) && !terrain_layer;
+            if offset {
+                gl.enable(glow::POLYGON_OFFSET_FILL);
+                gl.polygon_offset(DECAL_OFFSET.0, DECAL_OFFSET.1);
+            }
             let tex = part.texture.map_or(self.textures.white(), |i| self.textures.get(i));
             gl.bind_texture(glow::TEXTURE_2D, Some(tex));
             bind_part(gl, part);
             gl.draw_elements(glow::TRIANGLES, part.index_count, part.index_type, 0);
+            if offset {
+                gl.disable(glow::POLYGON_OFFSET_FILL);
+            }
         }
         self.stats.draws += 1;
         self.stats.triangles += (part.index_count / 3) as u64;
@@ -818,3 +836,6 @@ pub fn placement_matrix(p: &nvv_esm::typed::Placement) -> Mat4 {
 pub fn see_through_untextured(alpha: Alpha, textured: bool) -> bool {
     !textured && !matches!(alpha, Alpha::Opaque)
 }
+
+/// glPolygonOffset's factor and units for see-through parts (decals): toward the eye.
+pub const DECAL_OFFSET: (f32, f32) = (-1.0, -4.0);
