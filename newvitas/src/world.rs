@@ -7684,7 +7684,12 @@ impl World {
                     let feet = st.pos;
                     let (bc, br) = a.bounds(i).unwrap_or((feet + Vec3::Z * 60.0, 80.0));
                     let height = (2.0 * (bc.z - feet.z)).clamp(60.0, 2000.0);
-                    let half_w = (br * 0.25).clamp(12.0, 400.0);
+                    // A giant's (bounds over 300) body is half its bounds' radius wide each
+                    // way: his arms and his straddled legs. At a quarter Liberty Prime
+                    // stopped at the end of his Travel to the third gate (radius 256 of
+                    // MQ11PrimeToGatePKG03's marker) 33 units short of MQ11LDTrigGate03,
+                    // and the gate never went down (2026-12-12).
+                    let half_w = if br > 300.0 { (br * 0.5).clamp(12.0, 400.0) } else { (br * 0.25).clamp(12.0, 400.0) };
                     let mid = feet + Vec3::Z * (height * 0.5);
                     let d = mid - *c;
                     if d.length() > h.length() + half_w + height {
