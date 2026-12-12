@@ -287,6 +287,10 @@ pub struct World {
     /// A new game waiting for the opening to put the player in Doc Mitchell's house: the
     /// loading screen stays up meanwhile (since when).
     opening_wait: Option<std::time::Instant>,
+    /// The films a script asked for (PlayBink) still to play, by their cooked stem, and
+    /// whether the film now on is one of them (not the intro before a new game).
+    films: std::collections::VecDeque<String>,
+    film_in_game: bool,
     /// The intro film playing (New Game).
     intro: Option<crate::intro::Intro>,
     credits: Option<nvv_game::credits::Credits>,
@@ -538,6 +542,8 @@ pub struct World {
     /// Actors lying out cold (by index), and whether each is getting up; when the near
     /// ones are next looked at.
     out_cold: HashMap<usize, bool>,
+    /// Actors out cold on a Sleep package, left to it (in bed), told once.
+    asleep_cold: std::collections::HashSet<u32>,
     out_cold_in: f32,
     /// The player went through a load door or fast travelled: the next area the AI takes
     /// up puts its new actors where their packages have them (`GameAi::enter`).
@@ -1681,6 +1687,8 @@ pub fn load() -> Option<World> {
         race_frames: 0,
         controls_off: [false; 7],
         opening_wait: None,
+        films: std::collections::VecDeque::new(),
+        film_in_game: false,
         intro: None,
         credits: None,
         flash_left: 0.0,
@@ -1867,6 +1875,7 @@ pub fn load() -> Option<World> {
         radio_talks: Vec::new(),
         looks_generation: u64::MAX,
         out_cold: HashMap::new(),
+        asleep_cold: std::collections::HashSet::new(),
         out_cold_in: 0.0,
         trip: false,
         last_dt: 0.0,
@@ -3934,12 +3943,24 @@ impl World {
                 self.sound.set_sfx_fade(1.0);
             }
             for f in films {
+                // Any other film the scripts ask for plays too, in turn, when it is cooked
+                // (`video/<name>.nvj` and `.ogg`, `tools/make_films.py`): Fallout 3's ending,
+                // its slides on what the player did (b01.bik, b17.bik ...) were passed over
+                // and the game went straight on to Broken Steel's waking (2026-12-12).
+                let stem = f.rsplit(['\\', '/']).next().unwrap_or(&f).to_ascii_lowercase();
+                let stem = stem.strip_suffix(".bik").unwrap_or(&stem).to_string();
                 if f.ends_with("fnvintro.bik") && !self.intro_shown && crate::intro::Intro::available(Path::new(config::cooked_dir())) {
                     crate::info!("Film: {f} (a script's PlayBink)");
                     self.play_intro();
+                } else if !f.ends_with("fnvintro.bik") && config::INTRO_FILM && crate::intro::Intro::available_named(Path::new(config::cooked_dir()), &stem) {
+                    crate::info!("Film: {f} (a script's PlayBink), in turn");
+                    self.films.push_back(stem);
                 } else {
-                    crate::info!("Film: {f} passed over ({})", if f.ends_with("fnvintro.bik") { "already shown" } else { "not in the install" });
+                    crate::info!("Film: {f} passed over ({})", if f.ends_with("fnvintro.bik") { "already shown".to_string() } else { format!("not in the install: video/{stem}.nvj") });
                 }
+            }
+            if self.intro.is_none() {
+                self.next_film();
             }
         }
         // The weather: the climate's or the region's list, a script's weather, the change
@@ -5558,6 +5579,21 @@ impl World {
             }
             for (i, r) in near {
                 let (lying, rising) = self.game.out_cold(r);
+                // Out cold on its Sleep package: it lies in its bed, not on the floor.
+                // Broken Steel's Sarah Lyons (SetUnconscious, her package Sleep 0D0009DF in
+                // the Citadel's infirmary) fell where she stood, beside the bed (2026-12-12).
+                // The AI keeps her: it takes her to the bed and lies her in it.
+                if lying && self.game.package_is_sleep(r) {
+                    let was_down = self.out_cold.remove(&i).is_some();
+                    if was_down || self.asleep_cold.insert(r) {
+                        actors.borrow_mut().states[i].fall = 0.0;
+                        if let (Some(gai), Some(g)) = (self.gai.as_mut(), self.game.game_mut()) {
+                            let _ = gai.add_actor(g, r);
+                        }
+                        crate::info!("Knockout: {} is out cold on its Sleep package: in its bed", actors.borrow().placed[i].name);
+                    }
+                    continue;
+                }
                 let was = self.out_cold.get(&i).copied();
                 // Alive, not out cold in the game, yet part-fallen: stood up again (the fight
                 // leaves a fallen living actor alone, so it would stay frozen).
@@ -7774,7 +7810,13 @@ impl World {
         if changed {
             let near = |p: Vec3| (p - feet).truncate().length() < NEAR_OBJECTS;
             n.containers = self.loot.containers.iter().enumerate().filter(|(_, c)| c.place == here && near(c.pos)).map(|(i, _)| i).collect();
-            n.activators = self.activators.iter().enumerate().filter(|(_, t)| t.1 == here && near(t.2)).map(|(i, _)| i).collect();
+            // A trigger volume is walked into, never used: many of New Vegas's carry the
+            // name "Gas Valve" (made from one activator), so the cooked list's filter of names
+            // ending in "trigger" let them through, and the box inside Doc Mitchell's front door
+            // (GSDocMitchellExitTrigger) took CROSS from the door: "In reach: Gas Valve" by
+            // the exits of his house and of the Vikki and Vance Casino (2026-12-12).
+            let volumes: std::collections::HashSet<u32> = self.triggers.iter().filter(|t| t.1 == here).map(|t| t.0).collect();
+            n.activators = self.activators.iter().enumerate().filter(|(_, t)| t.1 == here && near(t.2) && !volumes.contains(&t.0)).map(|(i, _)| i).collect();
             n.seats = self.seats.iter().enumerate().filter(|(_, t)| t.1 == here && near(t.2)).map(|(i, _)| i).collect();
             n.terminals = self.terminals.iter().enumerate().filter(|(_, t)| t.1 == here && near(t.2)).map(|(i, _)| i).collect();
             n.at = feet;
@@ -10543,8 +10585,14 @@ impl World {
                 self.sound.mixer.lock().unwrap_or_else(|p| p.into_inner()).stop(id);
             }
             intro.stop(&mut self.renderer);
-            // The opening's wait starts now (the film may have taken minutes).
-            self.opening_wait = Some(std::time::Instant::now());
+            if self.film_in_game {
+                // A script's film: the next in turn, else back to the game.
+                self.film_in_game = false;
+                self.next_film();
+            } else {
+                // The opening's wait starts now (the film may have taken minutes).
+                self.opening_wait = Some(std::time::Instant::now());
+            }
         }
         FrameInfo { draws: 0, triangles: 0 }
     }
@@ -10822,6 +10870,21 @@ impl World {
             Err(e) => crate::info!("Main menu: no theme ({e}); run nvv-loading --menu"),
         }
         crate::info!("Main menu: open ({:.0} ms, theme {})", (crate::now_us() - t) as f32 / 1000.0, self.theme.is_some());
+    }
+
+    /// The next film a script asked for, if any: drawn over the whole screen, the game held
+    /// meanwhile (`intro_frame`); any button skips it.
+    fn next_film(&mut self) {
+        let dir = Path::new(config::cooked_dir());
+        while let Some(stem) = self.films.pop_front() {
+            if let Some(mut i) = crate::intro::Intro::start_named(&mut self.renderer, dir, &stem) {
+                i.audio = std::fs::read(dir.join("video").join(format!("{stem}.ogg"))).ok();
+                crate::info!("Film: {stem} plays{}", if i.audio.is_none() { " (no sound: its .ogg is missing)" } else { "" });
+                self.intro = Some(i);
+                self.film_in_game = true;
+                return;
+            }
+        }
     }
 
     /// Starts the intro film (`video/intro.mp4` + `intro.ogg`) if it is cooked and was not
@@ -17040,6 +17103,8 @@ impl World {
                 return;
             }
             let (held, explosive) = self.game.npc_gear(r, (550.0..=1500.0).contains(&distance));
+            // A creature's built-in weapon (never held): chosen by the distance each round.
+            let held = held.or_else(|| self.game.embedded_gun(r, distance));
             let throw = explosive.filter(|&id| {
                 self.register_npc_weapon(id) && matches!(self.combat.arms.attacks.get(&id),
                     Some(nvv_game::arms::TimedAttack { kind: nvv_game::arms::Attack::Throw { min, max }, .. })

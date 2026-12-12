@@ -266,6 +266,8 @@ pub enum SkyPaint {
 pub struct FrameStats {
     pub draws: u32,
     pub triangles: u64,
+    /// See-through parts left out for having no texture ([`see_through_untextured`]).
+    pub skipped_untextured: u32,
 }
 
 pub struct Renderer {
@@ -420,6 +422,10 @@ impl Renderer {
 
     /// Draws one part with a model matrix. `terrain_layer` uses only the vertex alpha.
     pub fn draw(&mut self, part: &GpuPart, model: &Mat4, terrain_layer: bool) {
+        if see_through_untextured(part.alpha, part.texture.is_some()) {
+            self.stats.skipped_untextured += 1;
+            return;
+        }
         let (alpha_ref, blend) = match part.alpha {
             Alpha::Opaque => (-1.0, false),
             Alpha::Test(t) => (t as f32 / 255.0, false),
@@ -801,4 +807,14 @@ pub fn placement_matrix(p: &nvv_esm::typed::Placement) -> Mat4 {
         r[0][2] * s, r[1][2] * s, r[2][2] * s, 0.0,
         p.pos[0], p.pos[1], p.pos[2], 1.0,
     ])
+}
+
+/// A see-through part (blended, additive or cut out) with no texture to draw: an effect the
+/// original makes with a shader of its own (WaterShaderProperty puddles, a
+/// BSShaderNoLightingProperty fog with no file and its falloff, a refraction blob, a
+/// texture missing from the pack), drawn white here (`TextureCache::white`) it showed as a
+/// white sheet: gas, puddles, Tranquility Lane's glows, Mister Gutsy's thrusters
+/// (2026-12-12). Not drawn; an opaque part without a texture still is (white).
+pub fn see_through_untextured(alpha: Alpha, textured: bool) -> bool {
+    !textured && !matches!(alpha, Alpha::Opaque)
 }

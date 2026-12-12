@@ -1066,6 +1066,43 @@ impl GameLayer {
         g.world.peek(FormId(r)).and_then(|s| s.inventory.as_ref()).and_then(|inv| inv.equipped().into_iter().find(|w| guns.contains_key(&w.0))).map(|w| w.0)
     }
 
+    /// The weapon built into a creature's body it fights `distance` away with: Fallout 3's
+    /// Mister Gutsy (MisterGutsyFlamer2HL close, MisterGutsyPlasma1HP farther), Mister Handy
+    /// (Andy: MisterHandyBuzzsaw within reach, MisterHandyFlamer2HL beyond), the bloatfly's
+    /// dart (Bloatfly1HP), the eyebot's laser. An embedded weapon is never "equipped" (the
+    /// outfitting takes drawable weapons only), so these fought with their natural attack:
+    /// the bloatfly bit, the eyebot rammed (device logs 2026-12-10, -12).
+    /// Within [`EMBEDDED_MELEE_REACH`] its built-in melee weapon if it has one; else, of its
+    /// ranged ones (usable by NPCs), the one of the shortest reach that still reaches, else
+    /// the one that reaches farthest; a melee one when it has nothing else.
+    pub fn embedded_gun(&self, r: u32, distance: f32) -> Option<u32> {
+        let (GameLayer::Running(g, ..), Some(cd)) = (self, data()) else { return None };
+        let id = FormId(r);
+        let inv = g.world.peek(id).and_then(|s| s.inventory.as_ref())?;
+        let is_melee = |a: Option<&str>| matches!(a, Some("Hand to Hand" | "Melee (1 Hand)" | "Melee (2 Hand)"));
+        let mut ranged: Vec<(u32, f32)> = Vec::new();
+        let mut melee: Option<u32> = None;
+        for (w, extra, n) in inv.groups() {
+            if n <= 0 || extra.broken() {
+                continue;
+            }
+            let Some(s) = cd.forms.weapons.get(&w) else { continue };
+            if !s.embedded || !g.world.forms.item(w).is_some_and(|it| !it.not_for_npcs) {
+                continue;
+            }
+            if is_melee(s.anim_type.as_deref()) {
+                melee = melee.or(Some(w.0));
+            } else if !ranged.iter().any(|x| x.0 == w.0) {
+                ranged.push((w.0, if s.max_range > 0.0 { s.max_range } else { 2500.0 }));
+            }
+        }
+        if let Some(m) = melee.filter(|_| distance <= EMBEDDED_MELEE_REACH || ranged.is_empty()) {
+            return Some(m);
+        }
+        ranged.sort_by(|a, b| a.1.total_cmp(&b.1).then(a.0.cmp(&b.0)));
+        ranged.iter().find(|w| distance <= w.1).or(ranged.last()).map(|w| w.0)
+    }
+
     /// The equipped weapon and, if it can be used in place of a close-range weapon,
     /// an explosive the actor actually carries.
     pub fn npc_gear(&self, r: u32, allow_throw: bool) -> (Option<u32>, Option<u32>) {
@@ -1491,3 +1528,7 @@ mod tests {
         assert!((dealt_power - 40.0).abs() < 1e-4);
     }
 }
+
+/// Within this distance a creature with a built-in melee weapon (Mister Handy's buzzsaw)
+/// takes it up over its built-in gun (`GameLayer::embedded_gun`).
+pub const EMBEDDED_MELEE_REACH: f32 = 200.0;

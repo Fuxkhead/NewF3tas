@@ -85,12 +85,23 @@ pub struct Intro {
 impl Intro {
     /// Whether the cooked film is there.
     pub fn available(cooked: &Path) -> bool {
-        cooked.join("video").join("intro.nvj").exists()
+        Self::available_named(cooked, "intro")
+    }
+
+    /// Whether the cooked film `video/<stem>.nvj` is there (a script's PlayBink: the ending's
+    /// slides, `tools/make_films.py`).
+    pub fn available_named(cooked: &Path, stem: &str) -> bool {
+        cooked.join("video").join(format!("{stem}.nvj")).exists()
     }
 
     /// Starts the film (None when it cannot: logged).
     pub fn start(r: &mut nvv_render::Renderer, cooked: &Path) -> Option<Intro> {
-        let path = cooked.join("video").join("intro.nvj");
+        Self::start_named(r, cooked, "intro")
+    }
+
+    /// Starts the cooked film `video/<stem>.nvj` (its sound, `<stem>.ogg`, is the caller's).
+    pub fn start_named(r: &mut nvv_render::Renderer, cooked: &Path, stem: &str) -> Option<Intro> {
+        let path = cooked.join("video").join(format!("{stem}.nvj"));
         let film = match Film::open(&path) {
             Ok(f) => f,
             Err(e) => {

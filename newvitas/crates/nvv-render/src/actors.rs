@@ -2233,6 +2233,10 @@ unsafe fn draw_model_skin(r: &mut Renderer, programs: &[(glow::Program, Uniforms
             2 => skins[1].or(skins[0]),
             _ => None,
         };
+        if tex_override.is_none() && crate::see_through_untextured(part.alpha, own.or(part.texture).is_some()) {
+            r.stats.skipped_untextured += 1;
+            continue;
+        }
         let tex = tex_override.unwrap_or_else(|| own.or(part.texture).map_or(r.textures.white(), |i| r.textures.get(i)));
         gl.bind_texture(glow::TEXTURE_2D, Some(tex));
         crate::bind_part(gl, part);

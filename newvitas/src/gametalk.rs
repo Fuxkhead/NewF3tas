@@ -446,6 +446,13 @@ impl GameLayer {
         Some(format!("{ty} ({:08X}), {conds} condition(s){}", p.0, if dialogue { ", Dialogue data" } else { "" }))
     }
 
+    /// Whether actor `r`'s current package is a Sleep package (in a bed, as a rule).
+    pub fn package_is_sleep(&mut self, r: u32) -> bool {
+        let GameLayer::Running(g, ..) = self else { return false };
+        let Some(p) = g.current_package(FormId(r)) else { return false };
+        g.package_def(&p).is_some_and(|d| format!("{:?}", d.ty) == "Sleep")
+    }
+
     pub fn talking(&self) -> bool {
         matches!(self, GameLayer::Running(g, ..) if g.dialogue.is_some())
     }
