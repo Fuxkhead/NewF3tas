@@ -13,6 +13,8 @@ use std::sync::Arc;
 
 /// Side of the buckets triangles are sorted into.
 const BUCKET: f32 = 256.0;
+/// The length of the pieces a long segment is looked through in (`first_of`).
+const PIECE: f32 = 512.0;
 
 pub struct Mesh {
     tris: Vec<[Vec3; 3]>,
@@ -277,19 +279,30 @@ impl CollisionWorld {
         self.first_of(a, b, false)
     }
 
+    /// Looked through in pieces along the segment, nearest first, stopping at the piece
+    /// that holds the first crossing: one box around a long diagonal segment gathered
+    /// nearly every triangle loaded (109,000 outside, a 4 MiB list that ran the heap out
+    /// on the march to the Purifier, 2026-12-12).
     fn first_of(&mut self, a: Vec3, b: Vec3, sight: bool) -> Option<(f32, Vec3)> {
-        let tris = self.gather_for(a.min(b) - Vec3::splat(1.0), a.max(b) + Vec3::splat(1.0), sight);
         let d = b - a;
+        let steps = (d.length() / PIECE).ceil().max(1.0) as usize;
         let mut best: Option<(f32, Vec3)> = None;
-        for t in &tris {
-            if let Some(k) = segment_at(a, d, t) {
-                if best.is_none_or(|x| k < x.0) {
-                    let n = (t[1] - t[0]).cross(t[2] - t[0]).normalize_or(Vec3::Z);
-                    best = Some((k, if n.dot(d) > 0.0 { -n } else { n }));
+        for j in 0..steps {
+            let (p, q) = (a + d * (j as f32 / steps as f32), a + d * ((j + 1) as f32 / steps as f32));
+            let tris = self.gather_for(p.min(q) - Vec3::splat(1.0), p.max(q) + Vec3::splat(1.0), sight);
+            for t in &tris {
+                if let Some(k) = segment_at(a, d, t) {
+                    if best.is_none_or(|x| k < x.0) {
+                        let n = (t[1] - t[0]).cross(t[2] - t[0]).normalize_or(Vec3::Z);
+                        best = Some((k, if n.dot(d) > 0.0 { -n } else { n }));
+                    }
                 }
             }
+            self.scratch = tris;
+            if best.is_some_and(|x| x.0 <= (j + 1) as f32 / steps as f32) {
+                break;
+            }
         }
-        self.scratch = tris;
         best
     }
 
@@ -300,22 +313,37 @@ impl CollisionWorld {
     }
 
     fn fraction_of(&mut self, a: Vec3, b: Vec3, radius: f32, extra: &[[Vec3; 3]], sight: bool) -> f32 {
+        // In pieces along the segment, as `first_of`.
         let pad = Vec3::splat(radius.max(1.0));
-        let tris = self.gather_for(a.min(b) - pad, a.max(b) + pad, sight);
         let d = b - a;
         let side = d.cross(Vec3::Z).normalize_or(Vec3::X);
         let up = side.cross(d).normalize_or(Vec3::Z);
         let offsets = [Vec3::ZERO, side * radius, -side * radius, up * radius, -up * radius];
         let rays = if radius > 0.0 { &offsets[..] } else { &offsets[..1] };
         let mut first = 1.0f32;
-        for t in tris.iter().chain(extra) {
+        for t in extra {
             for &offset in rays {
                 if let Some(at) = segment_at(a, d + offset, t) {
                     first = first.min(at);
                 }
             }
         }
-        self.scratch = tris;
+        let steps = (d.length() / PIECE).ceil().max(1.0) as usize;
+        for j in 0..steps {
+            let (p, q) = (a + d * (j as f32 / steps as f32), a + d * ((j + 1) as f32 / steps as f32));
+            let tris = self.gather_for(p.min(q) - pad, p.max(q) + pad, sight);
+            for t in &tris {
+                for &offset in rays {
+                    if let Some(at) = segment_at(a, d + offset, t) {
+                        first = first.min(at);
+                    }
+                }
+            }
+            self.scratch = tris;
+            if first <= (j + 1) as f32 / steps as f32 {
+                break;
+            }
+        }
         first
     }
 

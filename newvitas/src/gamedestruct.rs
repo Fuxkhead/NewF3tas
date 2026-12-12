@@ -43,6 +43,21 @@ impl GameLayer {
         }
         let info = HitInfo { attacker: attacker.map(FormId), weapon: weapon.map(FormId), location: -1, explosion, ..HitInfo::default() };
         g.hit_object(id, info);
+        // Destroyed by a stage (Destroy flag) but burning on toward a later one: the hit
+        // still counts. NVForever lets only the burn's own damage on after Destroy
+        // [its hypothesis #4798], so each vertibird Liberty Prime shot down on the march
+        // to the Purifier (TTW MQ11vertibirdPartyBus: 50% Cap Damage + Destroy, 4 a
+        // second toward 0%, whose OnDestructionStageChange 3 sets MQ11LD 21-24) burned
+        // 94 s before he walked on, while he went on firing at it (2026-12-12). Given as
+        // the script functions do it (`SetDestroyed 0`, `DamageObject`, `SetDestroyed 1`):
+        // the change comes back through `take_script_destruction`.
+        if amount > 0.0 && g.extra.get(&id).is_some_and(|e| e.destroyed && e.burning.is_some()) {
+            let ctx = fnv_game::game::RunCtx { self_ref: Some(id), action_ref: None, quest: None };
+            if let Err(e) = g.run_source(&format!("SetDestroyed 0\nDamageObject {amount:.1}\nSetDestroyed 1"), ctx) {
+                crate::warn!("Destructible {r:08X}: the hit on it burning could not be given ({e})");
+            }
+            return None;
+        }
         g.damage_object(id, f64::from(amount)).map(Destroyed::from)
     }
 

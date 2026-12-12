@@ -243,10 +243,12 @@ pub fn out_of_memory(bytes: usize) {
     }
     let mut buf = Buf { b: [0; 260], n: 0 };
     let last = LAST_SYSTEM.try_lock().map(|g| *g).unwrap_or("?");
+    // The step within (`sub`), when one was marked.
+    let step = SUB.try_lock().map(|g| *g).unwrap_or("?");
     let _ = std::fmt::Write::write_fmt(
         &mut buf,
         format_args!(
-            "{:9.3} [error] OUT OF MEMORY: {bytes} bytes not given (heap {:.1} MiB in use of {} MiB), after the main thread's {last}; the run ends\n",
+            "{:9.3} [error] OUT OF MEMORY: {bytes} bytes not given (heap {:.1} MiB in use of {} MiB), after the main thread's {last} (last step marked: {step}); the run ends\n",
             crate::now_us() as f64 / 1e6,
             heap_mib(),
             crate::config::NEWLIB_HEAP / crate::config::MIB
