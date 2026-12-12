@@ -252,6 +252,10 @@ pub struct World {
     npc_step_ms: f32,
     npc_step_skipped: bool,
     npc_step_owed: f32,
+    /// When a slow fight frame was last told (`fight_slow_note`), seconds.
+    fight_slow_told: f32,
+    /// Hits wait this long, s, before a settling of their own (`hit_reactions`).
+    hit_settle_in: f32,
     /// Seconds to the next sync of the fight's movers to the game.
     fight_sync_in: f32,
     /// The next actor whose presence and death are checked (a slice a frame), and whether
@@ -1660,6 +1664,8 @@ pub fn load() -> Option<World> {
         npc_step_ms: 0.0,
         npc_step_skipped: false,
         npc_step_owed: 0.0,
+        fight_slow_told: -10.0,
+        hit_settle_in: 0.0,
         fight_sync_in: 0.0,
         status_next: 0,
         status_done: false,
@@ -3757,11 +3763,13 @@ impl World {
         // The draw cycle's clips are this weapon's (lengths, Attach and Detach keys).
         self.sync_draw_clips();
         let armed = self.walking && !self.body.swimming && !talking && self.talk.is_none() && !self.holstered && !self.controls_off[2];
+        let _ = crate::log::sub_take();
         crate::log::sub("fight");
         self.fight(dir, armed, pull, reload && !vats_active && !restoring_sim, dt);
         crate::log::sub("use_weapon_frame");
         self.use_weapon_frame(dir, dt);
         self.note("fight", t);
+        self.fight_slow_note(t);
         self.ragdoll_frame(dir, dt);
         let t_gore = crate::now_us();
         self.gore_frame(dt);
@@ -6006,7 +6014,9 @@ impl World {
         // time, and the walkers are carried on along their heading at their pace in the
         // frame between [design: the original updates every frame, at three or four times
         // the frame rate seen there; a walk's turns are a frame late at most].
-        let busy = self.npc_step_ms > 12.0 && dt < 0.1 && !paused;
+        // (Over 6 ms an update, 2026-12-12: 6-9 ms each frame outside Raven Rock and in
+        // its halls, with the frame at 45-60 ms.)
+        let busy = self.npc_step_ms > 6.0 && dt < 0.1 && !paused;
         let skip = busy && !self.npc_step_skipped;
         if !paused && g.dialogue.is_none() && talking_to.is_none() {
             if skip {
@@ -13393,6 +13403,22 @@ impl World {
 
     /// The fight: the weapon (`armed` while it is out; `pull` the trigger pressed this
     /// frame, `reload` the reload button), creatures, the player's death and return.
+    /// A fight frame over 40 ms says where it went (its steps, `crate::log::sub`, and the
+    /// actors' fight's parts), once a second at most.
+    fn fight_slow_note(&mut self, t: u64) {
+        let us = crate::now_us().saturating_sub(t);
+        let subs = crate::log::sub_take();
+        if us < 40_000 || self.seconds - self.fight_slow_told < 1.0 {
+            return;
+        }
+        self.fight_slow_told = self.seconds;
+        let steps: Vec<String> = subs.iter().filter(|(_, us)| *us >= 1000).map(|(n, us)| format!("{} {:.1}", n.trim_start_matches("fight: "), *us as f32 / 1000.0)).collect();
+        let inner: Vec<String> = nvv_game::combat::PHASES.iter().zip(self.combat.phase_us.iter()).filter(|(_, us)| **us >= 1000).map(|(n, us)| format!("{n} {:.1}", *us as f32 / 1000.0)).collect();
+        let fleeing = self.combat.fleeing.len();
+        let rivals = self.combat.rivals.len();
+        crate::info!("Slow: fight {:.0} ms: {}; in the actors' fight: {} ({fleeing} fleeing, {rivals} fighting others)", us as f32 / 1000.0, steps.join(", "), inner.join(", "));
+    }
+
     fn fight(&mut self, dir: Vec3, armed: bool, pull: bool, reload: bool, dt: f32) {
         self.flash_left = (self.flash_left - dt).max(0.0);
         for x in self.impacts.iter_mut() {
@@ -16667,11 +16693,16 @@ impl World {
         // 0.25 s): its actors measure the player DETECT_SLICE a frame, then it settles. A hit
         // settles at once, on the measures kept, or when none are kept measures all at once.
         self.detect_in -= self.last_dt;
+        self.hit_settle_in -= self.last_dt;
         if !self.game.running() {
             return;
         }
-        let hit = !self.hits_to_react.is_empty();
         let stale = self.seconds - self.detect_measured_at > DETECT_KEPT;
+        // Hits settle together, HIT_SETTLE_EVERY apart at most (the round's own settling
+        // takes them too): each frame with a hit settled on its own, 20-70 ms a time, with
+        // an automatic weapon's hits several a second (2026-12-12). A hit on measures gone
+        // stale still settles at once.
+        let hit = !self.hits_to_react.is_empty() && (stale || self.hit_settle_in <= 0.0);
         // A round's measures, then its settling on a frame of its own (the one after its
         // last measures), unless a hit wants it all at once.
         let measuring = self.detect_done < self.detect_people.len() || !self.detect_settled;
@@ -16705,6 +16736,7 @@ impl World {
         if !(finished || hit) {
             return;
         }
+        self.hit_settle_in = HIT_SETTLE_EVERY;
         let mut hits = std::mem::take(&mut self.hits_to_react);
         let mut calmed = Vec::new();
         let fighting = self.game.detection_settle(&self.detect_people, &hits, &self.combat.fleeing, &mut self.detect_log, &mut calmed);
@@ -16784,7 +16816,11 @@ impl World {
                 continue;
             }
             if flees {
-                if self.combat.fleeing.insert(r, false).is_none() {
+                // Once: a fleeing one that cowers goes on cowering (each round set it running
+                // again: the Enclave soldier outside Raven Rock cowered anew twice a second,
+                // its cower clip started over each time, 2026-12-12).
+                if !self.combat.fleeing.contains_key(&r) {
+                    self.combat.fleeing.insert(r, false);
                     self.combat.arms.hostile.remove(&r);
                     self.combat.peaceful.insert(r);
                     if let Some(ai) = self.gai.as_mut() {
@@ -18978,6 +19014,8 @@ fn swing_pose(kind: &str) -> nvv_render::firstperson::Pose {
 /// Seconds between two detection rounds [design: NVForever's engine measures every 0.25 s;
 /// the Vita every 0.4 s].
 const DETECT_EVERY: f32 = 0.4;
+/// Hits on actors settle this often at most, s (`hit_reactions`).
+const HIT_SETTLE_EVERY: f32 = 0.25;
 /// The actors nearest the player that measure it in a round.
 const DETECT_MAX: usize = 24;
 /// The actors that measure the player in one frame: a round of 24 takes 8 frames and its

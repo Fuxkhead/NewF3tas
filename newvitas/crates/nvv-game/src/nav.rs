@@ -15,6 +15,44 @@ use std::path::{Path, PathBuf};
 use std::sync::mpsc::{channel, Receiver, Sender};
 
 const CELL: f32 = 4096.0;
+
+/// A quick hash for the triangle ids and cell keys (std's SipHash is made against
+/// hostile keys and costs on the Vita: A* hashes three maps for each triangle it opens,
+/// and a way not found opened 4000 of them, 2026-12-12).
+#[derive(Default, Clone, Copy)]
+struct Fx(u64);
+const FX_K: u64 = 0x517c_c1b7_2722_0a95;
+impl std::hash::Hasher for Fx {
+    fn finish(&self) -> u64 {
+        self.0
+    }
+    fn write(&mut self, bytes: &[u8]) {
+        for &b in bytes {
+            self.0 = (self.0.rotate_left(5) ^ b as u64).wrapping_mul(FX_K);
+        }
+    }
+    fn write_u8(&mut self, n: u8) {
+        self.0 = (self.0.rotate_left(5) ^ n as u64).wrapping_mul(FX_K);
+    }
+    fn write_u32(&mut self, n: u32) {
+        self.0 = (self.0.rotate_left(5) ^ n as u64).wrapping_mul(FX_K);
+    }
+    fn write_i32(&mut self, n: i32) {
+        self.write_u32(n as u32);
+    }
+    fn write_u64(&mut self, n: u64) {
+        self.0 = (self.0.rotate_left(5) ^ n).wrapping_mul(FX_K);
+    }
+    fn write_isize(&mut self, n: isize) {
+        self.write_u64(n as u64);
+    }
+    fn write_usize(&mut self, n: usize) {
+        self.write_u64(n as u64);
+    }
+}
+type FxBuild = std::hash::BuildHasherDefault<Fx>;
+type FxMap<K, V> = HashMap<K, V, FxBuild>;
+type FxSet<K> = HashSet<K, FxBuild>;
 const BUCKET: f32 = 512.0;
 /// Most triangles A* opens before giving up.
 const MAX_OPEN: usize = 4000;
@@ -83,6 +121,21 @@ impl NavCell {
         NavCell { tris, origin: lo, cols, rows, buckets }
     }
 
+    /// The buckets (columns c0..=c1, rows r0..=r1) a square of half-side `r` around `p`
+    /// overlaps; None when it misses the cell.
+    fn bucket_range(&self, p: Vec2, r: f32) -> Option<(usize, usize, usize, usize)> {
+        let (lo, hi) = (p - Vec2::splat(r) - self.origin, p + Vec2::splat(r) - self.origin);
+        let size = Vec2::new(self.cols as f32, self.rows as f32) * BUCKET;
+        if hi.x < 0.0 || hi.y < 0.0 || lo.x > size.x || lo.y > size.y {
+            return None;
+        }
+        let c0 = ((lo.x.max(0.0) / BUCKET) as usize).min(self.cols - 1);
+        let c1 = ((hi.x.max(0.0) / BUCKET) as usize).min(self.cols - 1);
+        let r0 = ((lo.y.max(0.0) / BUCKET) as usize).min(self.rows - 1);
+        let r1 = ((hi.y.max(0.0) / BUCKET) as usize).min(self.rows - 1);
+        Some((c0, c1, r0, r1))
+    }
+
     fn bucket(&self, p: Vec2) -> Option<&[u32]> {
         let d = p - self.origin;
         if d.x < 0.0 || d.y < 0.0 {
@@ -118,11 +171,11 @@ type Loaded = (Key, Option<NavCell>);
 
 pub struct NavWorld {
     dir: PathBuf,
-    cells: HashMap<Key, NavCell>,
+    cells: FxMap<Key, NavCell>,
     /// Triangle id → (cell, index in it).
-    index: HashMap<u32, (Key, u32)>,
-    pending: HashSet<Key>,
-    missing: HashSet<Key>,
+    index: FxMap<u32, (Key, u32)>,
+    pending: FxSet<Key>,
+    missing: FxSet<Key>,
     tx: Sender<Loaded>,
     rx: Receiver<Loaded>,
     /// Read on the calling thread (tests, the PC examples).
@@ -135,7 +188,7 @@ pub type Waypoints = Vec<Vec3>;
 impl NavWorld {
     pub fn new(dir: &Path) -> NavWorld {
         let (tx, rx) = channel();
-        NavWorld { dir: dir.to_path_buf(), cells: HashMap::new(), index: HashMap::new(), pending: HashSet::new(), missing: HashSet::new(), tx, rx, sync: false }
+        NavWorld { dir: dir.to_path_buf(), cells: FxMap::default(), index: FxMap::default(), pending: FxSet::default(), missing: FxSet::default(), tx, rx, sync: false }
     }
 
     /// Whether any navmesh was cooked.
@@ -244,13 +297,21 @@ impl NavWorld {
     }
 
     /// The triangle nearest `pos` within `radius` (by its centre), for a goal off the mesh.
+    /// Only the buckets within `radius` are looked through: it went through every
+    /// triangle of the 3 x 3 cells (17,643 by Raven Rock) for each goal off the mesh.
     pub fn nearest(&self, pos: Vec3, radius: f32) -> Option<u32> {
         let mut best: Option<(u32, f32)> = None;
         for c in self.cells.values() {
-            for t in &c.tris {
-                let d = t.centre.distance(pos);
-                if d < radius && best.is_none_or(|(_, b)| d < b) {
-                    best = Some((t.id, d));
+            let Some((c0, c1, r0, r1)) = c.bucket_range(pos.truncate(), radius) else { continue };
+            for r in r0..=r1 {
+                for col in c0..=c1 {
+                    for &i in &c.buckets[r * c.cols + col] {
+                        let t = &c.tris[i as usize];
+                        let d = t.centre.distance(pos);
+                        if d < radius && best.is_none_or(|(_, b)| d < b) {
+                            best = Some((t.id, d));
+                        }
+                    }
                 }
             }
         }
@@ -289,8 +350,8 @@ impl NavWorld {
             }
         }
         let mut open = BinaryHeap::new();
-        let mut came: HashMap<u32, u32> = HashMap::new();
-        let mut cost: HashMap<u32, f32> = HashMap::new();
+        let mut came: FxMap<u32, u32> = FxMap::with_capacity_and_hasher(512, FxBuild::default());
+        let mut cost: FxMap<u32, f32> = FxMap::with_capacity_and_hasher(512, FxBuild::default());
         cost.insert(start, 0.0);
         open.push(Open(0.0, start));
         let mut opened = 0;

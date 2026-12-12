@@ -260,7 +260,13 @@ pub struct Combat {
     near_age: f32,
     near_key: Option<(Place, Vec3)>,
     rng: u32,
+    /// Where `update`'s time went in its last call, µs ([`PHASES`]): the world logs it
+    /// with a slow frame's fight.
+    pub phase_us: [u32; 5],
 }
+
+/// The parts of [`Combat::update`] timed in `phase_us`.
+pub const PHASES: [&str; 5] = ["the player's shots", "fleeing", "fetching", "fighting or not", "bodies apart"];
 
 /// The fight's near list: its radius (past the farthest a fight goes on, [`GIVE_UP`], and
 /// the shots' reach), how often it is made again, and how far the player may move first.
@@ -365,7 +371,7 @@ impl Combat {
     }
 
     pub fn new() -> Combat {
-        Combat { health: PLAYER_HEALTH, max_health: PLAYER_HEALTH, dead_for: None, target: None, hit_flash: 0.0, bitten: Vec::new(), kills: 0, engaged: 0, sneaking: false, danger: 0, detect: HashMap::new(), detect_live: false, chases: HashMap::new(), paths: (0, 0), arms: Arms::default(), natural_attacks: HashMap::new(), creature_catalogue: Catalogue::default(), creature_swings: HashMap::new(), peaceful: Default::default(), immobile: Default::default(), fleeing: HashMap::new(), fetch: HashMap::new(), rivals: HashMap::new(), aim: HashMap::new(), burst: HashMap::new(), delay_mult: HashMap::new(), since_shot: HashMap::new(), weapon_attacks: HashMap::new(), parts: HashMap::new(), queued_parts: Vec::new(), pellets: Vec::new(), shot_range: None, shot_walls: Vec::new(), melee_swing: false, game_decides: false, near: Vec::new(), bodies: Vec::new(), near_age: 0.0, near_key: None, rng: 0x2545_f491 }
+        Combat { health: PLAYER_HEALTH, max_health: PLAYER_HEALTH, dead_for: None, target: None, hit_flash: 0.0, bitten: Vec::new(), kills: 0, engaged: 0, sneaking: false, danger: 0, detect: HashMap::new(), detect_live: false, chases: HashMap::new(), paths: (0, 0), arms: Arms::default(), natural_attacks: HashMap::new(), creature_catalogue: Catalogue::default(), creature_swings: HashMap::new(), peaceful: Default::default(), immobile: Default::default(), fleeing: HashMap::new(), fetch: HashMap::new(), rivals: HashMap::new(), aim: HashMap::new(), burst: HashMap::new(), delay_mult: HashMap::new(), since_shot: HashMap::new(), weapon_attacks: HashMap::new(), parts: HashMap::new(), queued_parts: Vec::new(), pellets: Vec::new(), shot_range: None, shot_walls: Vec::new(), melee_swing: false, game_decides: false, near: Vec::new(), bodies: Vec::new(), near_age: 0.0, near_key: None, rng: 0x2545_f491, phase_us: [0; 5] }
     }
 
     pub fn committed_weapon(&self, actor: u32) -> Option<u32> {
@@ -386,6 +392,8 @@ impl Combat {
     #[allow(clippy::too_many_arguments)]
     pub fn update(&mut self, actors: &mut ActorSet, place: Place, eye: Vec3, dir: Vec3, feet: Vec3, shot: Option<f32>, dt: f32, ground: &dyn Fn(f32, f32) -> Option<f32>, nav: Option<&NavWorld>, sight: &mut dyn FnMut(Vec3, Vec3) -> bool) -> Events {
         let mut ev = Events::default();
+        let clock = std::time::Instant::now();
+        self.phase_us = [0; 5];
         self.hit_flash = (self.hit_flash - dt).max(0.0);
         if let Some(t) = self.dead_for.as_mut() {
             *t += dt;
@@ -519,6 +527,9 @@ impl Combat {
                 ev.hit_actors.push((i, killed));
             }
         }
+        self.phase_us[0] = clock.elapsed().as_micros() as u32;
+        // Each actor's time goes to the phase its branch is (`timing`, flushed at the next).
+        let mut timing: Option<(usize, std::time::Instant)> = None;
         // Creatures.
         self.engaged = 0;
         let mut danger = 0u8;
@@ -538,6 +549,10 @@ impl Combat {
         }
         let ground_at = |pos: Vec3| ground(pos.x, pos.y);
         for (slot, &i) in near.iter().enumerate() {
+            if let Some((k, t)) = timing.take() {
+                self.phase_us[k] += t.elapsed().as_micros() as u32;
+            }
+            timing = Some((3, std::time::Instant::now()));
             let form = actors.placed[i].form_id;
             let fixed = self.immobile.contains(&form);
             if actors.placed[i].place != place || actors.hidden.contains(&i) {
@@ -567,6 +582,9 @@ impl Combat {
             }
             // A fleeing one runs from the player along the navmesh, and cowers once far off.
             if let Some(&cowering) = self.fleeing.get(&actors.placed[i].form_id) {
+                if let Some(t) = timing.as_mut() {
+                    t.0 = 1;
+                }
                 actors.full_attack(i, None);
                 self.weapon_attacks.remove(&form);
                 self.creature_swings.remove(&form);
@@ -625,6 +643,13 @@ impl Combat {
                                 }
                             }
                         }
+                        // Cornered (no spot found among the 21): asked again in a while, not
+                        // twice a second (21 ways not found, each A* opening up to 4000
+                        // triangles, every 0.6 s: suspected in the 200-300 ms fight frames
+                        // outside Raven Rock, 2026-12-12).
+                        if c.way.is_empty() {
+                            c.repath = 2.5;
+                        }
                     }
                     while c.way.len() > 1 && c.way[0].truncate().distance(s.pos.truncate()) < REACHED {
                         c.way.remove(0);
@@ -642,6 +667,9 @@ impl Combat {
             }
             // Going for a weapon on the ground: along the navmesh to it, then standing by it.
             if let Some(&goal) = self.fetch.get(&actors.placed[i].form_id) {
+                if let Some(t) = timing.as_mut() {
+                    t.0 = 2;
+                }
                 actors.full_attack(i, None);
                 self.weapon_attacks.remove(&form);
                 self.creature_swings.remove(&form);
@@ -1049,6 +1077,10 @@ impl Combat {
             }
             actors.states[i].anim_t += anim_dt;
         }
+        if let Some((k, t)) = timing.take() {
+            self.phase_us[k] += t.elapsed().as_micros() as u32;
+        }
+        let apart = std::time::Instant::now();
         // Resolve actors that were already overlapping, including stationary attackers
         // and enemies restored from an old save. Never move a bystander or the player.
         if dt > 0.0 {
@@ -1062,6 +1094,7 @@ impl Combat {
                 }
             }
         }
+        self.phase_us[4] = apart.elapsed().as_micros() as u32;
         self.bodies = bodies;
         self.danger = danger;
         if alive && self.health <= 0.0 {

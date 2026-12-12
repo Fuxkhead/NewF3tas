@@ -58,13 +58,52 @@ static SUB: Mutex<&'static str> = Mutex::new("none");
 
 /// The frame loop went round.
 pub fn frame_tick() {
-    FRAME_AT.store(crate::now_us(), Ordering::Relaxed);
+    let now = crate::now_us();
+    FRAME_AT.store(now, Ordering::Relaxed);
+    if let Ok(mut t) = SUB_TIMES.try_lock() {
+        t.list.clear();
+        t.at = now;
+        t.cur = "-";
+    }
+}
+
+/// The time each named step (`sub`) took this frame, µs: a slow system says which of its
+/// steps it was (the frame watch only speaks after 2 s; the fight's 200-300 ms frames
+/// outside Raven Rock said nothing of where they went, 2026-12-12).
+struct SubTimes {
+    at: u64,
+    cur: &'static str,
+    list: Vec<(&'static str, u64)>,
+}
+static SUB_TIMES: Mutex<SubTimes> = Mutex::new(SubTimes { at: 0, cur: "-", list: Vec::new() });
+
+fn sub_close(t: &mut SubTimes, now: u64) {
+    let d = now.saturating_sub(t.at);
+    let cur = t.cur;
+    match t.list.iter_mut().find(|x| x.0 == cur) {
+        Some(x) => x.1 += d,
+        None => t.list.push((cur, d)),
+    }
+    t.at = now;
+}
+
+/// The steps' times since the last take (or the frame's start), and starts afresh.
+pub fn sub_take() -> Vec<(&'static str, u64)> {
+    let now = crate::now_us();
+    let Ok(mut t) = SUB_TIMES.lock() else { return Vec::new() };
+    sub_close(&mut t, now);
+    t.cur = "-";
+    std::mem::take(&mut t.list)
 }
 
 /// Names the step under way within a system, for the frame watch.
 pub fn sub(name: &'static str) {
     if let Ok(mut g) = SUB.try_lock() {
         *g = name;
+    }
+    if let Ok(mut t) = SUB_TIMES.try_lock() {
+        sub_close(&mut t, crate::now_us());
+        t.cur = name;
     }
 }
 /// Above this heap use (MiB) lines are written straight into the file, not queued: the
