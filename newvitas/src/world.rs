@@ -15115,13 +15115,19 @@ impl World {
         let job = move || {
             let _one = SAVE_LOCK.lock().unwrap_or_else(|p| p.into_inner());
             let t = std::time::Instant::now();
-            let json = game.and_then(|g| serde_json::to_vec(&g).ok());
-            let mut files: Vec<(&str, &[u8])> = vec![("save.txt", text.as_bytes())];
-            if let Some(j) = &json {
-                files.push(("nvf.json", j));
-            }
-            match nvv_game::saves::write(&saves_root(), &meta, &files) {
-                Ok(dir) => crate::info!("Saved: {} ({}, {}) in {:.0} ms ({:.0} KiB of NVForever's game) -> {}", meta.kind.label(), meta.place, meta.hour_text(), t.elapsed().as_secs_f32() * 1000.0, json.as_ref().map_or(0, |j| j.len()) as f32 / 1024.0, dir.display()),
+            // NVForever's game goes to its file as it is written (64 KiB at a time), never
+            // whole in memory: built in a Vec first, its doubling asked for 1.6 MiB with the
+            // heap at 277 MiB and the run ended (autosave, 2026-12-12).
+            let files: Vec<(&str, &[u8])> = vec![("save.txt", text.as_bytes())];
+            let write_game = |dir: &Path| -> std::io::Result<()> {
+                let Some(g) = &game else { return Ok(()) };
+                let file = std::fs::File::create(dir.join("nvf.json"))?;
+                let mut out = std::io::BufWriter::with_capacity(64 * 1024, file);
+                serde_json::to_writer(&mut out, g).map_err(std::io::Error::other)?;
+                std::io::Write::flush(&mut out)
+            };
+            match nvv_game::saves::write_with(&saves_root(), &meta, &files, &write_game) {
+                Ok(dir) => crate::info!("Saved: {} ({}, {}) in {:.0} ms ({:.0} KiB of NVForever's game) -> {}", meta.kind.label(), meta.place, meta.hour_text(), t.elapsed().as_secs_f32() * 1000.0, std::fs::metadata(dir.join("nvf.json")).map_or(0, |m| m.len()) as f32 / 1024.0, dir.display()),
                 Err(e) => crate::warn!("Save {} failed: {e}", meta.kind.label()),
             }
         };

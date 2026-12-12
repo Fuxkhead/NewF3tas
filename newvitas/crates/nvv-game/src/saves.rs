@@ -194,6 +194,14 @@ pub fn next_number(root: &Path) -> u32 {
 /// Writes a slot: `files` (name, bytes) and then its `info.txt`, into `<slot>.tmp`, put in
 /// place of the slot after. Returns the slot's folder.
 pub fn write(root: &Path, meta: &Meta, files: &[(&str, &[u8])]) -> std::io::Result<PathBuf> {
+    write_with(root, meta, files, &|_| Ok(()))
+}
+
+/// [`write`], with `more` writing further files into the slot's folder (its path given)
+/// before the slot is put in place: a file written as it is made, not built in memory
+/// first (NVForever's game, `nvf.json`: a Vec doubling to 1.6 MiB ran the heap out in an
+/// autosave, 2026-12-12).
+pub fn write_with(root: &Path, meta: &Meta, files: &[(&str, &[u8])], more: &dyn Fn(&Path) -> std::io::Result<()>) -> std::io::Result<PathBuf> {
     let slot = root.join(meta.kind.dir_name());
     let tmp = root.join(format!("{}.tmp", meta.kind.dir_name()));
     let _ = std::fs::remove_dir_all(&tmp);
@@ -201,6 +209,7 @@ pub fn write(root: &Path, meta: &Meta, files: &[(&str, &[u8])]) -> std::io::Resu
     for (name, bytes) in files {
         std::fs::write(tmp.join(name), bytes)?;
     }
+    more(&tmp)?;
     std::fs::write(tmp.join("info.txt"), meta.to_text())?;
     if slot.exists() {
         std::fs::remove_dir_all(&slot)?;
