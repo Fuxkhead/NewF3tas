@@ -1243,9 +1243,9 @@ fn renderer() -> Option<Renderer> {
     match Renderer::new(gl, true) {
         Ok(mut r) => {
             r.textures.gxm_direct &= crate::gfxtest::get().gxm_direct;
-            // Decals' depth bias only where vitaGL has glPolygonOffset.
-            r.decal_offset = !unsafe { sys::vglGetProcAddress(c"glPolygonOffset".as_ptr()) }.is_null();
-            crate::info!("Renderer: decals {}", if r.decal_offset { "drawn with a depth bias (glPolygonOffset)" } else { "without a depth bias: no glPolygonOffset" });
+            // Decals are pulled toward the eye in the shader (no GL depth bias needed).
+            r.decal_offset = true;
+            crate::info!("Renderer: decals pulled toward the eye by {:.1}% of their distance", nvv_render::DECAL_PULL * 100.0);
             Some(r)
         }
         Err(e) => {

@@ -2233,7 +2233,10 @@ unsafe fn draw_model_skin(r: &mut Renderer, programs: &[(glow::Program, Uniforms
             2 => skins[1].or(skins[0]),
             _ => None,
         };
-        if tex_override.is_none() && crate::see_through_untextured(part.alpha, own.or(part.texture).is_some()) {
+        // No texture at all (see-through or not): an effect drawn with a shader of its own
+        // (a Mister Gutsy's jet), a white sheet here; left out.
+        let textured = own.or(part.texture).is_some();
+        if tex_override.is_none() && (crate::see_through_untextured(part.alpha, textured) || crate::untextured_solid(part.alpha, textured)) {
             r.stats.skipped_untextured += 1;
             continue;
         }

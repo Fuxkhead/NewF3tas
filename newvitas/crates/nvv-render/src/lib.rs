@@ -38,6 +38,7 @@ uniform highp float u_fog_far;
 uniform highp vec4 u_sink_rect;
 uniform highp float u_sink;
 uniform highp vec4 u_point;
+uniform highp float u_pull;
 attribute highp vec3 a_pos;
 attribute mediump vec3 a_nrm;
 attribute highp vec2 a_uv;
@@ -52,7 +53,10 @@ void main() {
     // Distant terrain under the loaded cells sinks out of sight (u_sink is 0 for the rest).
     highp float inside = step(u_sink_rect.x, wp.x) * step(wp.x, u_sink_rect.z) * step(u_sink_rect.y, wp.y) * step(wp.y, u_sink_rect.w);
     wp.z -= u_sink * inside;
-    gl_Position = u_viewproj * wp;
+    // A decal is pulled a little toward the eye along its line of sight: the same place on
+    // the screen, a little nearer in depth, so it wins against the wall or floor it lies on
+    // (u_pull is 0 for the rest).
+    gl_Position = u_viewproj * vec4(u_camera + (wp.xyz - u_camera) * (1.0 - u_pull), 1.0);
     mediump vec3 n = normalize((u_model * vec4(a_nrm, 0.0)).xyz);
     v_light = max(dot(n, u_sun_dir), 0.0);
     // The point light: half-Lambert (so a face turned a little away still catches it) by
@@ -239,6 +243,7 @@ struct Uniforms {
     grade: [Option<glow::UniformLocation>; 4],
     point: Option<glow::UniformLocation>,
     point_col: Option<glow::UniformLocation>,
+    pull: Option<glow::UniformLocation>,
 }
 
 struct SkyUniforms {
@@ -278,7 +283,7 @@ pub struct Renderer {
     current: usize,
     /// false sends every part through the cutout program (the old single shader), to compare.
     pub split_alpha: bool,
-    /// See-through parts drawn pulled toward the eye (glPolygonOffset), so a decal on a wall
+    /// See-through parts drawn pulled toward the eye (the shader's u_pull), so a decal on a wall
     /// (a poster, blood, cracks, paper) wins over the wall it lies on; false where the GL has
     /// no glPolygonOffset.
     pub decal_offset: bool,
@@ -426,7 +431,7 @@ impl Renderer {
 
     /// Draws one part with a model matrix. `terrain_layer` uses only the vertex alpha.
     pub fn draw(&mut self, part: &GpuPart, model: &Mat4, terrain_layer: bool) {
-        if see_through_untextured(part.alpha, part.texture.is_some()) {
+        if see_through_untextured(part.alpha, part.texture.is_some()) || (!terrain_layer && untextured_solid(part.alpha, part.texture.is_some())) {
             self.stats.skipped_untextured += 1;
             return;
         }
@@ -458,21 +463,17 @@ impl Renderer {
             // Decals lie in the plane of the wall or floor under them and flickered with it
             // as the camera moved (both at one depth, 2026-12-12). The original's decals are
             // see-through (cut out or blended, NiAlphaProperty) and its renderer biases them
-            // [design: a small bias on every see-through part; the cooked parts keep no decal
-            // flag of their own].
-            // On for this part only (the other modules draw after with their own state).
-            let offset = self.decal_offset && !matches!(part.alpha, Alpha::Opaque) && !terrain_layer;
-            if offset {
-                gl.enable(glow::POLYGON_OFFSET_FILL);
-                gl.polygon_offset(DECAL_OFFSET.0, DECAL_OFFSET.1);
-            }
+            // [design: every see-through part is pulled toward the eye by DECAL_PULL of its
+            // distance, in the vertex shader; the cooked parts keep no decal flag of their own].
+            // glPolygonOffset was tried first and did not stop it on the Vita (road cracks in
+            // the Capital Wasteland, video 2026-12-12): vitaGL hands it to GXM's depth bias,
+            // whose units are not GL's.
+            let pull = self.decal_offset && !matches!(part.alpha, Alpha::Opaque) && !terrain_layer;
+            gl.uniform_1_f32(u.pull.as_ref(), if pull { DECAL_PULL } else { 0.0 });
             let tex = part.texture.map_or(self.textures.white(), |i| self.textures.get(i));
             gl.bind_texture(glow::TEXTURE_2D, Some(tex));
             bind_part(gl, part);
             gl.draw_elements(glow::TRIANGLES, part.index_count, part.index_type, 0);
-            if offset {
-                gl.disable(glow::POLYGON_OFFSET_FILL);
-            }
         }
         self.stats.draws += 1;
         self.stats.triangles += (part.index_count / 3) as u64;
@@ -789,6 +790,7 @@ unsafe fn build_program(gl: &glow::Context, prelude: &str, vita: bool, defines: 
         grade: grade_locations(gl, program),
         point: loc("u_point"),
         point_col: loc("u_point_col"),
+        pull: loc("u_pull"),
     };
     Ok((program, u))
 }
@@ -837,5 +839,18 @@ pub fn see_through_untextured(alpha: Alpha, textured: bool) -> bool {
     !textured && !matches!(alpha, Alpha::Opaque)
 }
 
-/// glPolygonOffset's factor and units for see-through parts (decals): toward the eye.
-pub const DECAL_OFFSET: (f32, f32) = (-1.0, -4.0);
+/// A solid part with no texture: an effect whose look the original gives it with a shader
+/// of its own and no NiAlphaProperty, a white sheet here: a flat white shape on the ground
+/// by a cart, a Mister Gutsy's jet (photos 2026-12-12). Not drawn, in the world or on an
+/// actor [design: the cooked part keeps no shader kind, so a puddle (WaterShaderProperty)
+/// goes too, until the cooker records it]. Terrain layers are left alone (their colour is
+/// their vertex alpha's).
+pub fn untextured_solid(alpha: Alpha, textured: bool) -> bool {
+    !textured && matches!(alpha, Alpha::Opaque)
+}
+
+/// How far a see-through part (a decal) is pulled toward the eye, as a share of its distance:
+/// 0.2 units at 100, 2 at 1,000, 12 at 6,000. The depth buffer tells apart about 0.2 units at
+/// 6,000 (24 bits, near plane 10), so this is many steps at every distance, and small enough
+/// that a decal does not show through a thing standing in front of its wall.
+pub const DECAL_PULL: f32 = 0.002;
