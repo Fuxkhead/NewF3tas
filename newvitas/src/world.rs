@@ -16048,7 +16048,9 @@ impl World {
                 .filter_map(|(k, t)| {
                     let _ = (feet, flat);
                     let small = self.mine_ids.contains(&t.0) || self.game.ref_base(t.0).is_some_and(|b| self.mine_items.contains(&b));
-                    if small {
+                    if let Some(p) = keypad_key_at(t.0) {
+                        keypad_pick(eye, view, p).map(|d| (k, d))
+                    } else if small {
                         pick_capsule(eye, view, t.2, t.2 + Vec3::Z * 16.0, 22.0, PICK_REACH).map(|d| (k, d))
                     } else {
                         pick_capsule(eye, view, t.2, t.2 + Vec3::Z * 90.0, 45.0, PICK_REACH).map(|d| (k, d))
@@ -19868,4 +19870,46 @@ fn with_far_plane(p: Mat4, near: f32, far: f32) -> Mat4 {
     m.z_axis.z = (far + near) / (near - far);
     m.w_axis.z = 2.0 * far * near / (near - far);
     m
+}
+
+/// Project Purity's keypad (PPurity01): eleven activators, one a key, all placed at one
+/// point (2239, -52, 8218), each model holding only its key, about 200 units from that
+/// point on the console by the chamber's glass. An activator is picked about its
+/// reference, so no key came within reach, and the code (216) could not be put in
+/// (2026-12-12). Each key's centre in the world: its model's key (Fallout 3 - Meshes.bsa,
+/// clutter/questitems/ppuritykeypadNN.nif: the strips' node at (-87.2, 203.8, 94.1) and
+/// the key's box about it), scaled 0.93 and turned 0 as its placement is.
+const KEYPAD_KEYS: [(u32, [f32; 3]); 11] = [
+    (0x0A0A_6B2E, [2166.8, 131.6, 8311.2]), // 1
+    (0x0A0A_6B2F, [2160.8, 131.6, 8311.2]), // 2
+    (0x0A0A_6B30, [2154.9, 131.6, 8311.2]), // 3
+    (0x0A0A_6ADA, [2166.8, 135.6, 8307.2]), // 4
+    (0x0A0A_6ADB, [2160.8, 135.6, 8307.2]), // 5
+    (0x0A0A_6ADD, [2154.9, 135.6, 8307.2]), // 6
+    (0x0A0A_6AD9, [2166.8, 139.6, 8303.2]), // 7
+    (0x0A0A_6AD8, [2160.8, 139.6, 8303.2]), // 8
+    (0x0A0A_6ADC, [2154.9, 139.6, 8303.2]), // 9
+    (0x0A0A_6B31, [2160.8, 143.6, 8299.3]), // 0
+    (0x0A0A_6ADE, [2149.2, 135.6, 8307.2]), // Enter
+];
+/// A key's pick radius: under half the keys' spacing (6 units across, 5.7 between rows).
+const KEYPAD_KEY_RADIUS: f32 = 2.8;
+
+/// The key under the crosshair: the view's line (not the activation pick's 16-unit sphere,
+/// which would take in a dozen keys at once) passes within [`KEYPAD_KEY_RADIUS`] of its
+/// centre, within reach. How far along the view, plus a weight on the miss, so that of two
+/// keys near the line the one nearer it is taken.
+fn keypad_pick(eye: Vec3, view: Vec3, p: Vec3) -> Option<f32> {
+    let dir = view.normalize_or_zero();
+    let s = (p - eye).dot(dir);
+    if !(0.0..=PICK_REACH).contains(&s) {
+        return None;
+    }
+    let gap = (eye + dir * s - p).length();
+    (gap <= KEYPAD_KEY_RADIUS).then_some(s + 4.0 * gap)
+}
+
+/// Where a keypad key of [`KEYPAD_KEYS`] is, for its pick.
+fn keypad_key_at(r: u32) -> Option<Vec3> {
+    KEYPAD_KEYS.iter().find(|k| k.0 == r).map(|k| Vec3::from(k.1))
 }
