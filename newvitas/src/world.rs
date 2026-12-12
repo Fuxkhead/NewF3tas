@@ -63,6 +63,42 @@ const SAVE_EVERY: f32 = 60.0;
 /// Over this much heap in use (MiB, of 300) the autosave waits (`World::autosave`).
 const AUTOSAVE_HEAP_MIB: f32 = 278.0;
 
+/// Room kept aside in one piece for a save: given back to the heap just before the game's
+/// state is copied for it, taken again once the save is written. The heap had 29 MiB free
+/// at 270.7 MiB in use and still no 1.6 MiB in one piece for that copy: two runs ended at
+/// the start of an autosave (Project Purity's march, Colombus Circle, 2026-12-12).
+static SAVE_RESERVE: std::sync::Mutex<Vec<u8>> = std::sync::Mutex::new(Vec::new());
+const SAVE_RESERVE_BYTES: usize = 6 * 1024 * 1024;
+
+/// Takes the save's room again when it is not held and no save is being written. False when
+/// the heap has no such piece now (tried again later).
+fn save_reserve_fill() -> bool {
+    let Ok(_none_writing) = SAVE_LOCK.try_lock() else { return false };
+    let Ok(mut held) = SAVE_RESERVE.try_lock() else { return false };
+    if held.capacity() >= SAVE_RESERVE_BYTES {
+        return true;
+    }
+    let mut v: Vec<u8> = Vec::new();
+    if v.try_reserve_exact(SAVE_RESERVE_BYTES).is_err() {
+        return false;
+    }
+    *held = v;
+    true
+}
+
+/// Gives the save's room back to the heap (just before a save copies the game). MiB given.
+fn save_reserve_release() -> f32 {
+    let Ok(mut held) = SAVE_RESERVE.lock() else { return 0.0 };
+    let n = held.capacity();
+    *held = Vec::new();
+    n as f32 / 1048576.0
+}
+
+/// The save's room held now, MiB (counted out of the heap in use where a save is weighed).
+fn save_reserve_mib() -> f32 {
+    SAVE_RESERVE.try_lock().map_or(0.0, |v| v.capacity() as f32 / 1048576.0)
+}
+
 const BIG_INTERIOR_BYTES: u64 = 12 * 1024 * 1024;
 /// The Pip-Boy's local map: units from its middle to its edges indoors and outdoors; indoors
 /// the eye this far over the feet (under most ceilings) and what shows this far under them.
@@ -935,6 +971,8 @@ pub struct World {
     outside: Vec3,
     /// Seconds to the next autosave.
     save_timer: f32,
+    /// Seconds until the save's room ([`SAVE_RESERVE`]) is tried for again.
+    save_reserve_wait: f32,
     footsteps: nvv_game::footsteps::Footsteps,
     breath: fnv_game::breath::Breath,
     drowning_damage: f32,
@@ -2126,6 +2164,7 @@ pub fn load() -> Option<World> {
         speed: 0.0,
         outside: Vec3::new(cx, cy, ground),
         save_timer: SAVE_EVERY,
+        save_reserve_wait: 0.0,
         footsteps: Default::default(),
         breath: fnv_game::breath::Breath { left: 0.0, under: false },
         drowning_damage: 0.0,
@@ -15099,6 +15138,11 @@ impl World {
         if self.combat.dead_for.is_some() || self.menu.is_some() {
             return false;
         }
+        // The copies below take their room from the piece kept for them.
+        let freed = save_reserve_release();
+        if freed == 0.0 {
+            crate::warn!("Save: no room kept aside for it (the heap had no 6 MiB in one piece); saving anyway, heap {:.1} MiB", crate::log::heap_now());
+        }
         let Some(sv) = self.snapshot() else { return false };
         let game = self.game.snapshot();
         let level = self.game.level_view().map_or(self.progress.level, |l| l.level.max(1) as u32);
@@ -15147,6 +15191,15 @@ impl World {
     /// Every [`SAVE_EVERY`] seconds (and soon after a door), the autosave on a worker; not
     /// while talking, dead or flying.
     fn autosave(&mut self, dt: f32) {
+        // The save's room taken again once the last save is written (tried every few
+        // seconds while the heap has no 6 MiB in one piece).
+        self.save_reserve_wait -= dt;
+        if self.save_reserve_wait <= 0.0 && save_reserve_mib() == 0.0 {
+            self.save_reserve_wait = 5.0;
+            if save_reserve_fill() {
+                crate::info!("Saves: {} MiB kept aside in one piece for the next save", SAVE_RESERVE_BYTES >> 20);
+            }
+        }
         self.save_timer -= dt;
         if self.save_timer > 0.0 || self.talk.is_some() || self.live.is_some() || !self.walking || self.combat.dead_for.is_some() {
             return;
@@ -15169,11 +15222,12 @@ impl World {
             self.save_timer = 1.0;
             return;
         }
-        let mut heap = crate::log::heap_now();
+        // The save's own room does not count against it: it is given back for the save.
+        let mut heap = crate::log::heap_now() - save_reserve_mib();
         if heap > AUTOSAVE_HEAP_MIB - 12.0 {
             let freed = self.sound.shrink();
             if freed > 0 {
-                let now = crate::log::heap_now();
+                let now = crate::log::heap_now() - save_reserve_mib();
                 crate::info!("Autosave: heap {heap:.1} MiB, {:.1} MiB of decoded sounds let go first (now {now:.1})", freed as f32 / 1048576.0);
                 heap = now;
             }
