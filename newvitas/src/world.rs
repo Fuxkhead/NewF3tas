@@ -86,6 +86,9 @@ const INSIDE_VRAM_LOW: usize = 24 * 1024 * 1024;
 
 /// How far from the player moving objects (doors) are solid to the fight's lines and steps.
 const FIGHT_WALLS_NEAR: f32 = 4000.0;
+/// A missed shot's impact on the world is looked for only when it leaves this near the
+/// player's eye (no one sees one farther off).
+const IMPACT_SEEN: f32 = 5000.0;
 
 /// How often the VRAM guard above looks, seconds.
 const VRAM_CHECK_SECONDS: f32 = 1.0;
@@ -11976,6 +11979,11 @@ impl World {
     /// (the collision near the player, and the land outside): the point and whether it is
     /// the land.
     fn ray_hit(&mut self, from: Vec3, dir: Vec3, max: f32) -> Option<(Vec3, bool)> {
+        // Steps of 96 units along a unit direction (see the UseWeapon miss, 2026-12-12).
+        let dir = dir.normalize_or_zero();
+        if dir == Vec3::ZERO {
+            return None;
+        }
         let outside = self.inside.is_none();
         let step = 96.0;
         let n = (max / step) as i32;
@@ -13369,9 +13377,17 @@ impl World {
                 match (hit && is_actor, from) {
                     (true, _) => self.impact_queue.push((t + Vec3::new(0.0, 0.0, 70.0), None)),
                     (false, Some(a)) => {
+                        // A unit direction (`ray_hit` steps along it 96 units at a time): it
+                        // went unscaled, the length to the target, so each step spanned
+                        // thousands of units and gathered every collision triangle loaded
+                        // (100-560 ms a shot, growing with the loaded cells, and an 8 MiB
+                        // gather that ran the heap out, 2026-12-12). Only near the player,
+                        // where the impact can be seen.
                         let muzzle = a + Vec3::new(0.0, 0.0, 110.0);
-                        let aim = t + Vec3::new(0.0, 0.0, 60.0) - muzzle;
-                        self.impact_queue.push((muzzle, Some(aim)));
+                        let aim = (t + Vec3::new(0.0, 0.0, 60.0) - muzzle).normalize_or_zero();
+                        if aim != Vec3::ZERO && muzzle.distance(self.eye) < IMPACT_SEEN {
+                            self.impact_queue.push((muzzle, Some(aim)));
+                        }
                     }
                     _ => {}
                 }
@@ -13429,6 +13445,7 @@ impl World {
         for (at, miss) in std::mem::take(&mut self.impact_queue) {
             match miss {
                 None => self.add_impact("organic", at),
+                Some(_) if at.distance(self.eye) > IMPACT_SEEN => {}
                 Some(d) => {
                     if let Some((p, land)) = self.ray_hit(at, d, 3000.0) {
                         self.add_impact(if land { "dirt" } else { "stone" }, p - d * 4.0);
