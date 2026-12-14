@@ -2,7 +2,7 @@
 
 vibecoded
 
-New F3ta is an open-source, clean-room port of **Fallout: TTW** for **PlayStation Vita** built using new vitas as a base. It uses NVForever's game simulation and format readers with a Vita engine and renderer written in Rust. The Windows cooker prepares game data from your own PC installation.
+New Vitas is an open-source, clean-room port of **Fallout: New Vegas** for **PlayStation Vita**. It uses NVForever's game simulation and format readers with a Vita engine and renderer written in Rust. The Windows cooker prepares game data from your own PC installation.
 
 [Downloads](#downloads) · [Install and play](#install-and-play) · [Update from v0.3.0](#update-from-v030) · [Mods](#mods) · [Import a PC save](#import-a-pc-save) · [Troubleshooting](#troubleshooting)
 
